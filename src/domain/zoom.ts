@@ -49,6 +49,20 @@ export function zoomRectAround(p: Point, z: number, view: Size, content: Size): 
 }
 
 /**
+ * The rectangle that returns UIScrollView.zoomToRect to exactly 1×.
+ * zoomToRect fits the rectangle to the viewport, so it must be viewport-sized:
+ * passing the content bounds instead would zoom content smaller than the
+ * viewport (fit-page padding) to above 1× and leave the reader "zoomed".
+ * Keeps `p` (a content point) in view when the content is larger than the
+ * viewport, clamped so the result never shows past the content edge.
+ */
+export function unzoomRect(p: Point, view: Size, content: Size): Rect {
+  const x = Math.min(Math.max(0, content.width - view.width), Math.max(0, p.x - view.width / 2));
+  const y = Math.min(Math.max(0, content.height - view.height), Math.max(0, p.y - view.height / 2));
+  return { x, y, width: view.width, height: view.height };
+}
+
+/**
  * Separates single taps from double taps. A single tap is delivered after the
  * double-tap window passes; a second tap inside it cancels the single tap.
  */

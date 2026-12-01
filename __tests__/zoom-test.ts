@@ -1,4 +1,4 @@
-import { centeringInset, contentPoint, createTapClassifier, DOUBLE_TAP_MS, zoomRectAround } from '@/domain/zoom';
+import { centeringInset, contentPoint, createTapClassifier, DOUBLE_TAP_MS, unzoomRect, zoomRectAround } from '@/domain/zoom';
 
 const view = { width: 400, height: 800 };
 
@@ -25,6 +25,23 @@ describe('zoom geometry', () => {
     expect(zoomRectAround({ x: 10, y: 10 }, 2.5, view, content)).toEqual({ x: 0, y: 0, width: 160, height: 320 });
     // Near the bottom-right corner too.
     expect(zoomRectAround({ x: 399, y: 799 }, 2.5, view, content)).toEqual({ x: 240, y: 480, width: 160, height: 320 });
+  });
+
+  it('zooms out with a viewport-sized rectangle, so zoomToRect lands on exactly 1x', () => {
+    // zoomToRect scale = min(view.w / rect.w, view.h / rect.h).
+    const scaleFor = (r: { width: number; height: number }) => Math.min(view.width / r.width, view.height / r.height);
+    // Fit-page content smaller than the viewport (PR #2 review): the content
+    // bounds would give 400/368 ≈ 1.087 > ZOOMED_EPSILON and keep paging locked.
+    const small = { width: 368, height: 552 };
+    expect(scaleFor(small)).toBeGreaterThan(1.01);
+    const r = unzoomRect({ x: 300, y: 500 }, view, small);
+    expect(r).toEqual({ x: 0, y: 0, width: 400, height: 800 });
+    expect(scaleFor(r)).toBe(1);
+    // A tall fit-width page keeps the tapped point in view, clamped to the content.
+    const tall = { width: 400, height: 2400 };
+    expect(unzoomRect({ x: 200, y: 1200 }, view, tall)).toEqual({ x: 0, y: 800, width: 400, height: 800 });
+    expect(unzoomRect({ x: 200, y: 2390 }, view, tall)).toEqual({ x: 0, y: 1600, width: 400, height: 800 });
+    expect(unzoomRect({ x: 200, y: 10 }, view, tall)).toEqual({ x: 0, y: 0, width: 400, height: 800 });
   });
 });
 

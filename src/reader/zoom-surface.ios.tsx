@@ -10,7 +10,7 @@ import {
   type ScrollViewInstance,
 } from 'react-native';
 
-import { contentPoint, createTapClassifier, DOUBLE_TAP_ZOOM, MAX_ZOOM, zoomRectAround, ZOOMED_EPSILON } from '@/domain/zoom';
+import { contentPoint, createTapClassifier, DOUBLE_TAP_ZOOM, MAX_ZOOM, unzoomRect, zoomRectAround, ZOOMED_EPSILON } from '@/domain/zoom';
 
 import type { ZoomSurfaceProps } from './zoom-surface.types';
 
@@ -45,7 +45,7 @@ export function ZoomSurface({
 
   // Leaving a panel (Sigil) or changing pages resets the zoom.
   useEffect(() => {
-    if (metrics.current.z > ZOOMED_EPSILON) zoomTo({ x: 0, y: 0, ...content }, false);
+    if (metrics.current.z > ZOOMED_EPSILON) zoomTo(unzoomRect({ x: 0, y: 0 }, view, content), false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resetKey]);
 
@@ -60,8 +60,10 @@ export function ZoomSurface({
   const doubleTapAt = (touch: { x: number; y: number }) => {
     const { z, x, y } = metrics.current;
     const { view: v, content: c } = latest.current;
-    if (z > ZOOMED_EPSILON) return zoomTo({ x: 0, y: 0, ...c });
-    zoomTo(zoomRectAround(contentPoint(touch, { x, y }, z, v, c), DOUBLE_TAP_ZOOM, v, c));
+    const p = contentPoint(touch, { x, y }, z, v, c);
+    // Zoom out to exactly 1x, keeping the tapped spot in view on tall pages.
+    if (z > ZOOMED_EPSILON) return zoomTo(unzoomRect(p, v, c));
+    zoomTo(zoomRectAround(p, DOUBLE_TAP_ZOOM, v, c));
   };
 
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
