@@ -20,6 +20,13 @@
 
 Baseline before changes: 57/57 (tag `v0.1.0`).
 
+**iPhone fixes, v0.2.0 build (2026-12-01):** 147 Jest tests pass (new `zoom-test`: centering inset, touch-to-content mapping, zoom-rect clamping, single/double-tap classifier). Fixes for the TestFlight report "can't enlarge panels to see the words, and can't scroll back to the top":
+- *Scroll back to top (iOS):* Scroll mode passed `contentOffset` as a prop recomputed from reading progress. iOS re-applies a changed `contentOffset`, so every progress update yanked the strip back to the reading position; at the end of a chapter it pinned you to the last page. The position is now restored once, imperatively, after content layout.
+- *Zoom (iOS):* Pages, Sigil View and Scroll now zoom with the native UIScrollView (`zoom-surface.ios.tsx`): pinch up to 5×, double-tap to 2.5× at the finger and back, pan anywhere including back to the top of a tall page, rubber-band edges. Sigil zoom resets on each panel and keeps tap zones in screen space; paging is locked while zoomed. Android and web keep the gesture-handler implementation.
+- *Polish:* status bar hides with the reader chrome; a soft haptic tick on page turns (Pages) and page changes (Sigil), off with Reduce Motion; Pages progress now also updates for wheel, trackpad and keyboard paging on web (it previously updated only on touch momentum).
+
+Web regression (old `main` build vs this build, Chrome 430×900): Scroll mode reaches the end, Fragment I opens, "Keep reading" returns to the strip, scrolling back to the top works on both. Reload restores the saved scroll position on this build (the old build reopened at the top). Pages: double-tap zooms, swipe is blocked while zoomed and works after zooming out, the header tracks the page. Sigil View: Next panel and right-edge tap advance across a page boundary. Zero console errors.
+
 **Chapter One master (2026-11-27):** 141 Jest tests pass. In the browser, all 14 pages and 83 panels stepped in order in Sigil View, Fragment I triggered on reaching the last panel, and the three page-14 glyphs opened Malik Blaze, The Flame Sigil and Ayana Storm. No console errors.
 
 **Prologue addition (2026-11-27):** 140 Jest tests pass. In the browser, all 32 Prologue panels stepped in order across 6 pages in Sigil View, with every page image loading and zero console errors.
@@ -68,7 +75,7 @@ Defect found and fixed during QA: the catalog reader selected a freshly built ob
 | 4 | Production manifest-signing key not created (`npm run keygen`) | Owner action |
 | 5 | Blockchain minting, wallets and transfers are not built (by design for v0.2) | Deferred |
 | 6 | Legendary edition supply not set | Owner decision |
-| 7 | PDF module and pinch zoom unverified on device | Needs device build |
+| 7 | PDF module and the native iOS zoom (`zoom-surface.ios.tsx`) are unverified on a device: this environment has no iPhone or simulator. Verify on the next TestFlight build | Needs device build |
 | 8 | CBR (RAR) not supported: no permissively licensed, maintained pure-JS RAR decoder. `.cbr` files that are actually ZIPs import fine | Licensing |
 | 9 | Ember redemption catalog is empty (no rewards offered yet) | Content |
 | 10 | Light reading background darkens the reader chrome only; the rest of the app stays dark | Design follow-up |

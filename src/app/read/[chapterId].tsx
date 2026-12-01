@@ -1,5 +1,6 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
@@ -201,6 +202,8 @@ function ReaderView({
 
   return (
     <View style={{ flex: 1, backgroundColor: background }}>
+      {/* Immersive reading: the status bar leaves with the reader chrome. */}
+      <StatusBar style="light" hidden={!chrome} animated />
       {mode === 'sigil' && (
         <SigilReader
           chapter={chapter}

@@ -1,14 +1,29 @@
 import { useMemo, useRef, useState } from 'react';
-import { ScrollView, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import {
+  ScrollView,
+  type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  type ScrollViewInstance,
+} from 'react-native';
 
 import { fitPageWidth, panelAtLine, type Step } from '@/domain/sigil';
+import { MAX_ZOOM } from '@/domain/zoom';
 import type { Chapter, GlyphHotspot, Position } from '@/domain/types';
 
 import { PageArt } from './page-art';
 
 const GUTTER = 10;
 
-/** Vertical strip. Progress = the panel crossing the middle of the screen. */
+/**
+ * Vertical strip. Progress = the panel crossing the middle of the screen.
+ *
+ * The saved position is restored once, when the pages are first laid out.
+ * After that the reader owns the scroll position completely: progress updates
+ * never move it (v0.2 re-applied it on every update, which pinned readers to
+ * their furthest panel and blocked scrolling back to the top).
+ * On iOS the whole strip also pinch-zooms natively.
+ */
 export function ScrollReader({
   chapter,
   pageCount,
@@ -36,6 +51,9 @@ export function ScrollReader({
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const last = useRef<string>('');
   const dragged = useRef(false);
+  const scroll = useRef<ScrollViewInstance>(null);
+  const restored = useRef(false);
+  const [start] = useState(initial);
   const pages = useMemo(() => chapter.pages.slice(0, pageCount), [chapter.pages, pageCount]);
 
   const layout = useMemo(() => {
@@ -46,14 +64,22 @@ export function ScrollReader({
     }));
   }, [pages, viewport.width]);
 
-  const initialY = layout[initial.page]
-    ? Math.max(0, layout[initial.page].top + (pages[initial.page].panels[initial.panel]?.rect.y ?? 0) * layout[initial.page].height - 120)
+  const startY = layout[start.page]
+    ? Math.max(0, layout[start.page].top + (pages[start.page].panels[start.panel]?.rect.y ?? 0) * layout[start.page].height - 120)
     : 0;
 
+  const restore = () => {
+    if (restored.current || viewport.width === 0) return;
+    restored.current = true;
+    if (startY > 0) scroll.current?.scrollTo({ y: startY, animated: false });
+  };
+
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent;
+    if (!restored.current) return;
+    const { contentOffset, layoutMeasurement, contentSize, zoomScale = 1 } = e.nativeEvent;
     const atEnd = contentOffset.y + layoutMeasurement.height >= contentSize.height - 24;
-    const line = contentOffset.y + layoutMeasurement.height * 0.5;
+    // Layout is in unzoomed points; scroll metrics are zoomed.
+    const line = (contentOffset.y + layoutMeasurement.height * 0.5) / (zoomScale || 1);
     let page = 0;
     layout.forEach((l, i) => {
       if (l.top <= line) page = i;
@@ -73,14 +99,19 @@ export function ScrollReader({
 
   return (
     <ScrollView
+      ref={scroll}
       style={{ flex: 1, backgroundColor: background }}
       onLayout={(e: LayoutChangeEvent) => setViewport(e.nativeEvent.layout)}
       onScroll={onScroll}
       scrollEventThrottle={64}
-      contentOffset={{ x: 0, y: initialY }}
+      onContentSizeChange={restore}
       contentContainerStyle={{ gap: GUTTER, paddingBottom: 120 }}
-      onTouchStart={() => {
-        dragged.current = false;
+      minimumZoomScale={1}
+      maximumZoomScale={MAX_ZOOM}
+      bouncesZoom
+      onTouchStart={(e) => {
+        // Two fingers = a pinch, never a tap.
+        dragged.current = e.nativeEvent.touches.length > 1;
       }}
       onScrollBeginDrag={() => {
         dragged.current = true;
