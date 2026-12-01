@@ -20,7 +20,7 @@
 
 Baseline before changes: 57/57 (tag `v0.1.0`).
 
-**iPhone fixes, v0.2.0 build (2026-12-01):** 147 Jest tests pass (new `zoom-test`: centering inset, touch-to-content mapping, zoom-rect clamping, single/double-tap classifier). Fixes for the TestFlight report "can't enlarge panels to see the words, and can't scroll back to the top":
+**iPhone fixes, v0.2.0 build (2026-12-01):** 148 Jest tests pass (new `zoom-test`: centering inset, touch-to-content mapping, zoom-rect clamping, exact 1× zoom-out, single/double-tap classifier). Fixes for the TestFlight report "can't enlarge panels to see the words, and can't scroll back to the top":
 - *Scroll back to top (iOS):* Scroll mode passed `contentOffset` as a prop recomputed from reading progress. iOS re-applies a changed `contentOffset`, so every progress update yanked the strip back to the reading position; at the end of a chapter it pinned you to the last page. The position is now restored once, imperatively, after content layout.
 - *Zoom (iOS):* Pages, Sigil View and Scroll now zoom with the native UIScrollView (`zoom-surface.ios.tsx`): pinch up to 5×, double-tap to 2.5× at the finger and back, pan anywhere including back to the top of a tall page, rubber-band edges. Sigil zoom resets on each panel and keeps tap zones in screen space; paging is locked while zoomed. Android and web keep the gesture-handler implementation.
 - *Polish:* status bar hides with the reader chrome; a soft haptic tick on page turns (Pages) and page changes (Sigil), off with Reduce Motion; Pages progress now also updates for wheel, trackpad and keyboard paging on web (it previously updated only on touch momentum).
