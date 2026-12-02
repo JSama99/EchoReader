@@ -1,12 +1,13 @@
 import { useMemo, useRef, useState } from 'react';
-import { FlatList, Pressable, ScrollView, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import * as Haptics from 'expo-haptics';
+import { FlatList, Platform, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 
 import { spreadsFor, type Step } from '@/domain/sigil';
 import type { Chapter, GlyphHotspot, Position, ReadingDirection } from '@/domain/types';
 import { fitPage, type FitMode } from '@/domain/fit';
 
 import { PageArt } from './page-art';
-import { Zoomable } from './zoomable';
+import { ZoomSurface } from './zoom-surface';
 
 const GAP = 4;
 
@@ -53,10 +54,15 @@ export function PagesReader({
   const pages = chapter.pages.slice(0, pageCount);
   const spread = fit === 'page' && vp.width > vp.height && vp.width >= 900;
   const groups = useMemo(() => spreadsFor(pages.length, spread), [pages.length, spread]);
-  const initialIndex = Math.max(0, groups.findIndex((g) => g.includes(initialPage)));
+  const initialIndex = Math.max(
+    0,
+    groups.findIndex((g) => g.includes(initialPage)),
+  );
 
   const report = (groupIndex: number) => {
     if (groupIndex === last.current || !groups[groupIndex]) return;
+    // A soft tick on each page turn (not on first open), like a physical page.
+    if (last.current !== -1 && Platform.OS !== 'web' && !reduceMotion) void Haptics.selectionAsync();
     last.current = groupIndex;
     // Seeing a whole page (or spread) counts as reaching its last panel.
     const page = groups[groupIndex][groups[groupIndex].length - 1];
@@ -66,6 +72,13 @@ export function PagesReader({
   const onEnd = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const i = Math.round(e.nativeEvent.contentOffset.x / Math.max(1, vp.width));
     report(Math.min(groups.length - 1, Math.max(0, i)));
+  };
+  // Wheel, trackpad and keyboard scrolling on web never fire momentum events,
+  // so also report whenever the list comes to rest exactly on a page.
+  const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const x = e.nativeEvent.contentOffset.x;
+    const i = Math.round(x / Math.max(1, vp.width));
+    if (Math.abs(x - i * vp.width) < 1) report(Math.min(groups.length - 1, Math.max(0, i)));
   };
 
   return (
@@ -80,8 +93,14 @@ export function PagesReader({
           scrollEnabled={!zoomed}
           inverted={direction === 'rtl'}
           initialScrollIndex={initialIndex}
-          getItemLayout={(_, index) => ({ length: vp.width, offset: vp.width * index, index })}
+          getItemLayout={(_, index) => ({
+            length: vp.width,
+            offset: vp.width * index,
+            index,
+          })}
           onMomentumScrollEnd={onEnd}
+          onScroll={onScroll}
+          scrollEventThrottle={32}
           onScrollToIndexFailed={() => {}}
           onLayout={() => report(initialIndex)}
           showsHorizontalScrollIndicator={false}
@@ -97,12 +116,15 @@ export function PagesReader({
               // Spreads share a height so the pages sit flush.
               const ratioSum = group.reduce((a, { p }) => a + p.width / p.height, 0);
               const h = Math.min(vp.height - pad * 2, (vp.width - pad * 2 - GAP * (group.length - 1)) / ratioSum);
-              sizes = group.map(({ p }) => ({ width: (h * p.width) / p.height, height: h }));
+              sizes = group.map(({ p }) => ({
+                width: (h * p.width) / p.height,
+                height: h,
+              }));
             }
             const contentW = sizes.reduce((a, s) => a + s.width, 0) + GAP * (sizes.length - 1);
             const contentH = Math.max(...sizes.map((s) => s.height));
             const art = (
-              <Pressable onPress={onTap} style={{ flexDirection: 'row', gap: GAP }} accessibilityLabel={`Page ${group.map(({ p }) => p.label).join(' and ')}`}>
+              <View style={{ flexDirection: 'row', gap: GAP }} accessibilityLabel={`Page ${group.map(({ p }) => p.label).join(' and ')}`}>
                 {group.map(({ i, p }, k) => (
                   <PageArt
                     key={p.id}
@@ -117,28 +139,21 @@ export function PagesReader({
                     onGlyph={onGlyph}
                   />
                 ))}
-              </Pressable>
-            );
-            const overflowsV = contentH > vp.height + 1;
-            const overflowsH = contentW > vp.width + 1;
-            return (
-              <View style={{ width: vp.width, height: vp.height, alignItems: 'center', justifyContent: 'center' }}>
-                {overflowsV || overflowsH ? (
-                  <ScrollView
-                    horizontal={overflowsH && !overflowsV}
-                    style={{ width: vp.width, height: vp.height }}
-                    contentContainerStyle={{ alignItems: 'center', justifyContent: 'center', minWidth: vp.width, minHeight: vp.height }}
-                    showsVerticalScrollIndicator={false}
-                    showsHorizontalScrollIndicator={false}
-                  >
-                    {art}
-                  </ScrollView>
-                ) : (
-                  <Zoomable width={contentW} height={contentH} onZoomChange={setZoomed} reduceMotion={reduceMotion}>
-                    {art}
-                  </Zoomable>
-                )}
               </View>
+            );
+            return (
+              <ZoomSurface
+                width={vp.width}
+                height={vp.height}
+                contentWidth={contentW}
+                contentHeight={contentH}
+                onTap={onTap}
+                doubleTapZoom
+                onZoomChange={setZoomed}
+                reduceMotion={reduceMotion}
+              >
+                {art}
+              </ZoomSurface>
             );
           }}
         />

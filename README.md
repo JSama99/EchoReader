@@ -37,6 +37,13 @@ npx eas-cli@latest build --profile development-simulator --platform ios
 npx eas-cli@latest build --profile development --platform android
 ```
 
+Ship a TestFlight build (build number auto-increments on EAS):
+
+```bash
+npx eas-cli@latest build --platform ios --profile production
+npx eas-cli@latest submit --platform ios --latest
+```
+
 | Environment variable | Effect |
 |---|---|
 | `EXPO_PUBLIC_COMMERCE=sandbox` | Enable sandbox purchases in a release build (always on in development) |
