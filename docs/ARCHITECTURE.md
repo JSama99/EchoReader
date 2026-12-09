@@ -23,6 +23,9 @@ src/
   services/          device I/O: importer, page store, PDF, commerce,
                      identity, analytics, POW hashing, config
   reader/            Sigil / Scroll / Pages readers, zoom, sheets
+                     (zoom-surface.ios.tsx: native UIScrollView zoom;
+                     zoom-surface.tsx: gesture-handler zoom for Android/web;
+                     geometry in domain/zoom.ts)
   app/               Expo Router screens
   ui/, theme/        kit, icons, tokens
 modules/echo-pdf/    local Expo module: PDF page rendering (PDFKit / PdfRenderer)

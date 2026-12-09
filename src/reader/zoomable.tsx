@@ -1,5 +1,12 @@
 import { useState, type ReactNode } from 'react';
-import { GestureDetector, usePanGesture, usePinchGesture, useSimultaneousGestures, useTapGesture, useExclusiveGestures } from 'react-native-gesture-handler';
+import {
+  GestureDetector,
+  usePanGesture,
+  usePinchGesture,
+  useSimultaneousGestures,
+  useTapGesture,
+  useExclusiveGestures,
+} from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
@@ -17,12 +24,15 @@ export function Zoomable({
   children,
   onZoomChange,
   reduceMotion,
+  doubleTap = true,
 }: {
   width: number;
   height: number;
   children: ReactNode;
   onZoomChange?: (zoomed: boolean) => void;
   reduceMotion?: boolean;
+  /** Off where single taps must act instantly (Sigil View tap zones). */
+  doubleTap?: boolean;
 }) {
   const [zoomed, setZoomed] = useState(false);
   const scale = useSharedValue(1);
@@ -88,7 +98,8 @@ export function Zoomable({
     },
   });
 
-  const doubleTap = useTapGesture({
+  const doubleTapGesture = useTapGesture({
+    enabled: doubleTap,
     numberOfTaps: 2,
     onActivate: (e) => {
       'worklet';
@@ -102,7 +113,7 @@ export function Zoomable({
     },
   });
 
-  const gesture = useExclusiveGestures(doubleTap, useSimultaneousGestures(pinch, pan));
+  const gesture = useExclusiveGestures(doubleTapGesture, useSimultaneousGestures(pinch, pan));
 
   const style = useAnimatedStyle(() => ({
     transform: [{ translateX: tx.value }, { translateY: ty.value }, { scale: scale.value }],
