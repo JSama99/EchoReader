@@ -1,7 +1,8 @@
 import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
-import { useState } from 'react';
-import { Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Alert, Platform, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import * as Linking from 'expo-linking';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { allEditions, getChapter, getSeries } from '@/content/catalog';
@@ -11,6 +12,9 @@ import { chapterName } from '@/domain/library';
 import { queued } from '@/services/analytics';
 import { commerce } from '@/services/commerce';
 import { accountsStatus } from '@/services/identity';
+import {config} from '@/services/config';
+import {readerAccount} from '@/services/reader-account';
+import {deleteAccount} from '@/services/delete-account';
 import { deleteAllPublicationFiles } from '@/services/page-store';
 import { useEmbers, useFragments } from '@/state/derived';
 import { useDispatch, useReader } from '@/state/store';
@@ -29,7 +33,62 @@ export default function Profile() {
   const [confirmErase, setConfirmErase] = useState(false);
   const [showEvents, setShowEvents] = useState(false);
   const [restoring, setRestoring] = useState<string | null>(null);
+  const [accountEmail,setAccountEmail]=useState('');
+  const [signedIn,setSignedIn]=useState<string|null>(null);
+  const [accountMessage,setAccountMessage]=useState('');
+  const [deletingAccount,setDeletingAccount]=useState(false);
+  const [purchases,setPurchases]=useState<{email:string; chapters:string[]}|null>(null);
+  useEffect(()=>{
+    if(!readerAccount) return;
+    readerAccount.auth.getUser().then(({data})=>setSignedIn(data.user?.email??null));
+    const {data:{subscription}}=readerAccount.auth.onAuthStateChange((event,session)=>{
+      if(event==='SIGNED_OUT') setPurchases(null);
+      setSignedIn(session?.user.email??null);
+    });
+    return ()=>subscription.unsubscribe();
+  },[]);
+  useEffect(()=>{
+    if(!readerAccount || !signedIn) return;
+    let active=true;
+    readerAccount.from('chapter_purchases').select('chapter_id').eq('status','paid').eq('environment',config.commerce==='sandbox'?'test':'live').then(({data})=>{
+      if(active)setPurchases({email:signedIn,chapters:[...new Set((data??[]).map(row=>row.chapter_id as string))]});
+    });
+    return ()=>{active=false;};
+  },[signedIn]);
+  const signIn=async()=>{
+    if(!readerAccount) return;
+    const email=accountEmail.trim();
+    if(!email || email.length>254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setAccountMessage('Enter a valid email address first.');
+      return;
+    }
+    try {
+      const {error}=await readerAccount.auth.signInWithOtp({email,options:{emailRedirectTo:Linking.createURL('/account-callback')}});
+      setAccountMessage(error?.status===429?'Too many sign-in emails were requested. Please wait before trying again.':error?'Unable to send a sign-in link. Please try again.':'Check your email and open the newest sign-in link on this device.');
+    } catch {
+      setAccountMessage('Unable to send a sign-in link. Check your connection and try again.');
+    }
+  };
   const txs = [...s.commerce.transactions].reverse();
+
+  const requestAccountDeletion = () => {
+    Alert.alert('Delete account?', 'This deletes the account used by this app. If the account is shared with Flame Sigil, website access is also affected. Save your purchase recovery code before deleting your account. This cannot be undone.', [
+      {text:'Cancel',style:'cancel'},
+      {text:'Delete account',style:'destructive',onPress:()=>{void (async()=>{
+        if (!readerAccount || deletingAccount) return;
+        setDeletingAccount(true);
+        try {
+          const {data,error}=await readerAccount.auth.getSession();
+          if(error || !data.session) throw new Error('Please sign in again.');
+          await deleteAccount(config.readerApiUrl,data.session.access_token);
+          await readerAccount.auth.signOut({scope:'local'});
+          setAccountMessage('Your account was deleted.');
+        } catch(error) {
+          Alert.alert('Account not deleted',error instanceof Error ? error.message : 'Please try again later.');
+        } finally {setDeletingAccount(false);}
+      })();}},
+    ]);
+  };
 
   const restore = async () => {
     setRestoring('Checking…');
@@ -51,14 +110,22 @@ export default function Profile() {
       </T>
 
       <View style={styles.card}>
-        <T v="bodyStrong">Guest reader</T>
+        <T v="bodyStrong">{signedIn ? `Signed in: ${signedIn}` : 'Guest reader'}</T>
         <T v="caption">
           Everything works without an account: reading, imports, progress and Embers are saved on this{' '}
           {Platform.OS === 'web' ? 'browser' : 'device'}.{' '}
-          {accountsStatus === 'not-configured'
+          {!readerAccount && (accountsStatus === 'not-configured'
             ? 'Accounts with cross-device sync and purchase restore aren’t available in this build yet.'
-            : 'Accounts are configured but not yet connected in this build.'}
+            : 'Account sign-in is not available until its settings are complete.')}
+          {readerAccount && ' Sign in with the same email you use on the Flame Sigil website.'}
         </T>
+        {readerAccount && (signedIn ? <Button label="Sign out" onPress={()=>{void readerAccount?.auth.signOut();}}/> : <View style={{gap:8,marginTop:12}}>
+          <TextInput accessibilityLabel="Email address" value={accountEmail} onChangeText={setAccountEmail} keyboardType="email-address" autoCapitalize="none" autoComplete="email" placeholder="Email address" placeholderTextColor={color.smoke} style={{color:color.bone,borderWidth:1,borderColor:color.ash,padding:10}} />
+          <Button label="Email sign-in link" onPress={()=>{void signIn();}} />
+          {!!accountMessage && <T v="caption">{accountMessage}</T>}
+        </View>)}
+        {signedIn && purchases?.email===signedIn && purchases.chapters.map(id=><Button key={id} label={`Read ${id.replaceAll('-',' ')}`} onPress={()=>router.push(`/purchased/${encodeURIComponent(id)}`)}/>)}
+        {signedIn && <Button label={deletingAccount ? 'Deleting account…' : 'Delete account…'} onPress={requestAccountDeletion} />}
       </View>
 
       <View style={styles.stats}>

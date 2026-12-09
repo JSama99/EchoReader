@@ -14,6 +14,9 @@ export const config = {
   commerce: (process.env.EXPO_PUBLIC_COMMERCE === 'sandbox' || dev ? 'sandbox' : 'none') as 'sandbox' | 'none',
   contentUrl: process.env.EXPO_PUBLIC_CONTENT_URL || null,
   backendUrl: process.env.EXPO_PUBLIC_SUPABASE_URL || null,
+  backendKey: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || null,
+  readerApiUrl: dev && process.env.EXPO_PUBLIC_SUPABASE_URL === 'https://ndivpiicrqjvrdhdahut.supabase.co' && process.env.EXPO_PUBLIC_READER_API_URL === 'http://127.0.0.1:3107'
+    ? 'http://127.0.0.1:3107' : 'https://flamesigil.online',
 };
 
 /** Which entitlements this build honors. */
