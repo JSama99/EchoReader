@@ -35,8 +35,9 @@ test('queued requests cannot be replaced and restoration waits for completed del
     await db.query('select public.experiment_queue_deletion($1,$2)',[first,digest]);
     await assert.rejects(db.query('select public.experiment_issue_deletion_code($1,$2)',[first,'b'.repeat(64)]));
     await assert.rejects(db.query('select public.experiment_request_restoration($1,$2)',[second,digest]));
-    await db.exec("update public.manual_account_requests set state='completed',completed_at=now()");
+    await assert.rejects(db.query('select public.experiment_finalize_deletion($1)',[1]));
     await db.query('delete from auth.users where id=$1',[first]);
+    await db.query('select public.experiment_finalize_deletion($1)',[1]);
     await db.query('select public.experiment_request_restoration($1,$2)',[second,digest]);
     await assert.rejects(db.query('select public.experiment_request_restoration($1,$2)',[second,digest]));
     const row=(await db.query('select original_user_id,restoration_user_id from public.manual_account_requests')).rows[0];
@@ -85,8 +86,8 @@ test('service and database cooperate without storing the recovery code',async()=
     assert.notEqual(stored,response.code);
     await handleManualRequest({token:'first',action:'queue',code:response.code},deps);
     await assert.rejects(handleManualRequest({token:'second',action:'restore',code:response.code},deps));
-    await db.exec("update public.manual_account_requests set state='completed',completed_at=now()");
     await db.query('delete from auth.users where id=$1',[first]);
+    await db.query('select public.experiment_finalize_deletion($1)',[1]);
     assert.equal((await handleManualRequest({token:'second',action:'restore',code:response.code},deps)).status,'restoration-requested');
   } finally {await db.close();}
 });

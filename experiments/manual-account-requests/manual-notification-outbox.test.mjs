@@ -12,11 +12,17 @@ test('queues notices transactionally without storing a recovery code in the outb
     for(const name of ['manual-requests.sql','manual-notification-outbox.sql']) await db.exec(await readFile(new URL(`./${name}`,import.meta.url),'utf8'));
     await db.query('select public.experiment_issue_deletion_code($1,$2)',[a,digest]);
     await db.query('select public.experiment_queue_deletion($1,$2)',[a,digest]);
-    await db.exec("update public.manual_account_requests set state='completed',completed_at=now()");
+    await db.query('delete from auth.users where id=$1',[a]);
+    await db.query('select public.experiment_finalize_deletion($1)',[1]);
     await db.query('select public.experiment_request_restoration($1,$2)',[b,digest]);
     const rows=(await db.query('select * from public.manual_notification_outbox order by kind')).rows;
     assert.deepEqual(rows.map(row=>row.kind),['operator-deletion','operator-restoration','reader-deletion-complete']);
     assert.ok(rows.every(row=>!JSON.stringify(row).includes(digest)));
+    const claimed=(await db.query('select * from public.experiment_claim_manual_notice()')).rows[0];
+    await db.query('select public.experiment_finish_manual_notice($1,$2,$3)',[claimed.request_id,claimed.kind,false]);
+    await assert.rejects(db.query('select public.experiment_finish_manual_notice($1,$2,$3)',[claimed.request_id,claimed.kind,true]));
+    const state=(await db.query('select state from public.manual_notification_outbox where request_id=$1 and kind=$2',[claimed.request_id,claimed.kind])).rows[0].state;
+    assert.equal(state,'needs-review');
     await db.exec('set role authenticated');
     await assert.rejects(db.query('select * from public.manual_notification_outbox'));
     await db.exec('reset role');

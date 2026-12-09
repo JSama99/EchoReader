@@ -1,6 +1,6 @@
 # Manual account requests — operator workflow draft
 
-**Not operational. Do not follow against real users yet.** A disabled website route and a disabled read-only operator view have been prepared locally, but no matching deployed migration, notification integration or deployed worker exists. The prototypes are not release candidates.
+**Not operational. Do not follow against real users yet.** A disabled website request route, read-only operator view, and notification-worker draft have been prepared locally, but no matching deployed migration, scheduler, delivery-confirmation handler, or tested production integration exists. The prototypes are not release candidates.
 
 ## Promised reader experience
 
@@ -17,7 +17,7 @@ The owner selected completion within 30 days. A signed-in reader requests deleti
 ## Still required
 
 - Complete and review the matching migration and real server adapters for the locally drafted endpoint. The endpoint is disabled by default and must remain disabled until the entire workflow is ready. The prototype HTTP handler is not installed anywhere.
-- Validate the draft operator view's authentication in the real deployment, and add access logging without secrets, alerts, completion notices, retention/deletion of request records and recovery-code lifecycle rules. The isolated notification outbox and notifier do not connect to an email provider; provider acceptance must not be mistaken for delivery.
+- Validate the draft operator view's authentication in the real deployment, and add access logging without secrets, a scheduler, overdue alerts, delivery/bounce verification, retention/deletion of request records and recovery-code lifecycle rules. The website worker has only been tested with a mocked email provider and is disabled. Provider acceptance must not be mistaken for delivery; the operator view keeps accepted-but-unconfirmed notifications visible.
 - Safe retry and recovery after every partial failure; cancellation and lost-code support; Stripe webhook replay and race handling; a tested private deployment and real-device test.
 - Privacy policy and App Store disclosure that accurately describe the temporary completion email, the recovery code digest, the retained transaction information, and deletion and restoration handling.
 - Review the exact build source and production database migration, then obtain the owner's explicit deployment authorization. No live data should be modified during preparation.
