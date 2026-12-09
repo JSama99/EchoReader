@@ -18,7 +18,7 @@ returns void language plpgsql security definer set search_path='' as $$
 begin
   perform pg_advisory_xact_lock(hashtextextended('account-delete:'||p_user::text,0));
   update public.manual_account_requests set state='queued',queued_at=now()
-    where original_user_id=p_user and recovery_digest=p_digest and state='issued';
+    where original_user_id=p_user and recovery_digest=p_digest and state='issued' and created_at>=now()-interval '24 hours';
   if not found then raise exception 'Invalid or expired request'; end if;
 end $$;
 revoke all on function public.experiment_guard_checkout_during_deletion() from public,anon,authenticated;

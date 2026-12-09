@@ -152,7 +152,7 @@ export default function Profile() {
           <Button label="Request account deletion…" disabled={deletingAccount} onPress={requestAccountDeletion} />
           {!!recoveryCode && <View style={{gap:8}}>
             <T v="bodyStrong">Save this recovery code</T>
-            <T v="caption">Anyone with this code can request your purchases. If you lose it, recovery may not be possible.</T>
+            <T v="caption">Anyone with this code can request your purchases. Save it and submit your request within 24 hours. If you lose it, recovery may not be possible.</T>
             <T selectable v="mono">{recoveryCode}</T>
             <Button label="I saved it — submit request" disabled={deletingAccount} onPress={()=>{void submitAccountRequest('queue',recoveryCode);}} />
           </View>}
