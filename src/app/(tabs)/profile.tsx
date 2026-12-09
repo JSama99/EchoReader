@@ -14,13 +14,16 @@ import { commerce } from '@/services/commerce';
 import { accountsStatus } from '@/services/identity';
 import {config} from '@/services/config';
 import {readerAccount} from '@/services/reader-account';
-import {deleteAccount} from '@/services/delete-account';
+import {accountRequest} from '@/services/delete-account';
 import { deleteAllPublicationFiles } from '@/services/page-store';
 import { useEmbers, useFragments } from '@/state/derived';
 import { useDispatch, useReader } from '@/state/store';
 import { color, radius } from '@/theme/tokens';
 import { Ember } from '@/ui/icons';
 import { Button, Segmented, T, Toggle } from '@/ui/kit';
+
+// Do not enable until the server, operator workflow and device tests are complete.
+const ACCOUNT_REQUESTS_READY = false;
 
 /** Account, reading preferences, accessibility, purchases, privacy, sync. */
 export default function Profile() {
@@ -37,12 +40,14 @@ export default function Profile() {
   const [signedIn,setSignedIn]=useState<string|null>(null);
   const [accountMessage,setAccountMessage]=useState('');
   const [deletingAccount,setDeletingAccount]=useState(false);
+  const [recoveryCode,setRecoveryCode]=useState('');
+  const [restoreCode,setRestoreCode]=useState('');
   const [purchases,setPurchases]=useState<{email:string; chapters:string[]}|null>(null);
   useEffect(()=>{
     if(!readerAccount) return;
     readerAccount.auth.getUser().then(({data})=>setSignedIn(data.user?.email??null));
     const {data:{subscription}}=readerAccount.auth.onAuthStateChange((event,session)=>{
-      if(event==='SIGNED_OUT') setPurchases(null);
+      if(event==='SIGNED_OUT') {setPurchases(null);setRecoveryCode('');setRestoreCode('');}
       setSignedIn(session?.user.email??null);
     });
     return ()=>subscription.unsubscribe();
@@ -72,22 +77,40 @@ export default function Profile() {
   const txs = [...s.commerce.transactions].reverse();
 
   const requestAccountDeletion = () => {
-    Alert.alert('Delete account?', 'This deletes the account used by this app. If the account is shared with Flame Sigil, website access is also affected. Save your purchase recovery code before deleting your account. This cannot be undone.', [
+    Alert.alert('Request account deletion?', 'The account used by this app will be deleted within 30 days. If it is shared with Flame Sigil, website access is also affected. You will receive a code to save for restoring purchases. We will use your account email to confirm when deletion is complete.', [
       {text:'Cancel',style:'cancel'},
-      {text:'Delete account',style:'destructive',onPress:()=>{void (async()=>{
+      {text:'Continue',onPress:()=>{void (async()=>{
         if (!readerAccount || deletingAccount) return;
         setDeletingAccount(true);
         try {
           const {data,error}=await readerAccount.auth.getSession();
           if(error || !data.session) throw new Error('Please sign in again.');
-          await deleteAccount(config.readerApiUrl,config.backendUrl,data.session.access_token);
-          await readerAccount.auth.signOut({scope:'local'});
-          setAccountMessage('Your account was deleted.');
+          const result=await accountRequest(config.readerApiUrl,config.backendUrl,data.session.access_token,'issue');
+          if(result.status!=='save-code') throw new Error('The request was not confirmed.');
+          setRecoveryCode(result.code);
         } catch(error) {
-          Alert.alert('Account not deleted',error instanceof Error ? error.message : 'Please try again later.');
+          Alert.alert('Request unavailable',error instanceof Error ? error.message : 'Please try again later.');
         } finally {setDeletingAccount(false);}
       })();}},
     ]);
+  };
+
+  const submitAccountRequest=async(action:'queue'|'restore',code:string)=>{
+    if(!readerAccount || deletingAccount) return;
+    setDeletingAccount(true);
+    try {
+      const {data,error}=await readerAccount.auth.getSession();
+      if(error || !data.session) throw new Error('Please sign in again.');
+      const result=await accountRequest(config.readerApiUrl,config.backendUrl,data.session.access_token,action,code);
+      if(result.status==='queued') {
+        setRecoveryCode('');
+        Alert.alert('Request received','Your account deletion request is pending. Keep your recovery code safe.');
+      } else if(result.status==='restoration-requested') {
+        setRestoreCode('');
+        Alert.alert('Request received','Your purchase restoration request is pending.');
+      }
+    } catch(error) {Alert.alert('Request not submitted',error instanceof Error ? error.message : 'Please try again later.');}
+    finally {setDeletingAccount(false);}
   };
 
   const restore = async () => {
@@ -125,7 +148,17 @@ export default function Profile() {
           {!!accountMessage && <T v="caption">{accountMessage}</T>}
         </View>)}
         {signedIn && purchases?.email===signedIn && purchases.chapters.map(id=><Button key={id} label={`Read ${id.replaceAll('-',' ')}`} onPress={()=>router.push(`/purchased/${encodeURIComponent(id)}`)}/>)}
-        {signedIn && <Button label={deletingAccount ? 'Deleting account…' : 'Delete account…'} onPress={requestAccountDeletion} />}
+        {ACCOUNT_REQUESTS_READY && signedIn && <>
+          <Button label="Request account deletion…" disabled={deletingAccount} onPress={requestAccountDeletion} />
+          {!!recoveryCode && <View style={{gap:8}}>
+            <T v="bodyStrong">Save this recovery code</T>
+            <T v="caption">Anyone with this code can request your purchases. If you lose it, recovery may not be possible.</T>
+            <T selectable v="mono">{recoveryCode}</T>
+            <Button label="I saved it — submit request" disabled={deletingAccount} onPress={()=>{void submitAccountRequest('queue',recoveryCode);}} />
+          </View>}
+          <TextInput accessibilityLabel="Purchase recovery code" value={restoreCode} onChangeText={setRestoreCode} autoCapitalize="none" autoCorrect={false} placeholder="Purchase recovery code" placeholderTextColor={color.smoke} style={{color:color.bone,borderWidth:1,borderColor:color.ash,padding:10}} />
+          <Button label="Request purchase restoration" disabled={deletingAccount} onPress={()=>{void submitAccountRequest('restore',restoreCode);}} />
+        </>}
       </View>
 
       <View style={styles.stats}>

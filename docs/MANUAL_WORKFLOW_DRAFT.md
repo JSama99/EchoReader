@@ -1,0 +1,23 @@
+# Manual account requests — operator workflow draft
+
+**Not operational. Do not follow against real users yet.** No production route, migration, private operator interface, notification integration or deployed worker exists. The prototypes are not release candidates.
+
+## Promised reader experience
+
+The owner selected completion within 30 days. A signed-in reader requests deletion, saves a one-time purchase recovery code, then confirms the request. The reader is told that a shared website account is affected and that their verified account email is temporarily retained to send completion confirmation. The reader can later sign into a new account and submit the recovery code to request purchase restoration. Requesting restoration is not the same as completed restoration.
+
+## Operator tasks to support before launch
+
+1. Provide the owner a private, authenticated queue with request date, due date, account identifier, verification state and status. Add reliable owner notifications and overdue alerts; a passive dashboard alone cannot guarantee the 30-day promise.
+2. Block new checkout attempts for queued accounts and reconcile **every existing reservation** against Stripe, including incomplete, paid, refunded, expired, disputed, and pending asynchronous payments. Completed purchases may still have reservation rows; their mere presence is not proof of an active checkout. Do not delete an account with unresolved payment activity.
+3. Preserve paid purchase rights with the code digest, retaining existing transaction identifiers and current refund/dispute status. Use an auditable, retryable process that cannot leave rights orphaned if the next step fails.
+4. Use the authentication provider's supported administrative deletion flow and verify success. Do not mark a request completed on a failed or partial deletion. Send the promised completion notice to the previously verified address, record delivery, then clear the temporary address under an approved retention policy.
+5. For a restoration request, confirm the user is the verified new account attached to the request. Restore eligible rights exactly once and keep refunded and disputed transactions in their correct state. Tell the reader when restoration is complete.
+
+## Still required
+
+- Server endpoints with independently verified bearer tokens, durable limits, no-store responses, environment binding, and generic error responses. The prototype HTTP handler is not installed anywhere.
+- Durable operator authentication, access logging without secrets, alerts, completion notices, retention/deletion of request records and recovery-code lifecycle rules.
+- Safe retry and recovery after every partial failure; cancellation and lost-code support; Stripe webhook replay and race handling; a tested private deployment and real-device test.
+- Privacy policy and App Store disclosure that accurately describe the temporary completion email, the recovery code digest, the retained transaction information, and deletion and restoration handling.
+- Review the exact build source and production database migration, then obtain the owner's explicit deployment authorization. No live data should be modified during preparation.
