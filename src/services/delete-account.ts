@@ -1,7 +1,7 @@
 /** The authenticated deletion service must explicitly confirm completion. */
-export async function deleteAccount(baseUrl: string, token: string): Promise<void> {
+export async function deleteAccount(baseUrl: string, accountProjectUrl: string | null, token: string): Promise<void> {
   const base = new URL(baseUrl);
-  if (base.origin !== 'https://flamesigil.online' || base.username || base.password || !token) {
+  if (base.origin !== 'https://flamesigil.online' || base.username || base.password || accountProjectUrl !== 'https://kjeldkesryyxbllkxiix.supabase.co' || !token) {
     throw new Error('Account deletion is unavailable.');
   }
   const response = await fetch(new URL('/api/reader/account/delete', base.origin).toString(), {

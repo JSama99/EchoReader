@@ -80,7 +80,7 @@ export default function Profile() {
         try {
           const {data,error}=await readerAccount.auth.getSession();
           if(error || !data.session) throw new Error('Please sign in again.');
-          await deleteAccount(config.readerApiUrl,data.session.access_token);
+          await deleteAccount(config.readerApiUrl,config.backendUrl,data.session.access_token);
           await readerAccount.auth.signOut({scope:'local'});
           setAccountMessage('Your account was deleted.');
         } catch(error) {
