@@ -39,3 +39,23 @@ test('queues notices transactionally without storing a recovery code in the outb
     await db.exec('reset role');
   } finally {await db.close();}
 });
+
+test('queues deadline reminders once without sending email',async()=>{
+  const db=new PGlite();const user='00000000-0000-4000-8000-000000000001',digest='a'.repeat(64);
+  try {
+    await db.exec(`create role anon;create role authenticated;create role service_role;create schema auth;
+      create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz);
+      insert into auth.users values ('${user}','reader@example.invalid',now());`);
+    for(const name of ['manual-requests.sql','manual-notification-outbox.sql']) await db.exec(await readFile(new URL(`./${name}`,import.meta.url),'utf8'));
+    await db.query('select public.experiment_issue_deletion_code($1,$2)',[user,digest]);
+    await db.query('select public.experiment_queue_deletion($1,$2)',[user,digest]);
+    await db.exec("update public.manual_account_requests set queued_at=now()-interval '24 days'");
+    await db.exec('select public.experiment_queue_due_notices();select public.experiment_queue_due_notices()');
+    await db.exec("update public.manual_account_requests set queued_at=now()-interval '29 days'");
+    await db.exec('select public.experiment_queue_due_notices()');
+    await db.exec("update public.manual_account_requests set queued_at=now()-interval '31 days'");
+    await db.exec('select public.experiment_queue_due_notices()');
+    const kinds=(await db.query('select kind from public.manual_notification_outbox order by kind')).rows.map(row=>row.kind);
+    assert.deepEqual(kinds,['operator-deletion','operator-due-2','operator-due-7','operator-overdue']);
+  } finally {await db.close();}
+});

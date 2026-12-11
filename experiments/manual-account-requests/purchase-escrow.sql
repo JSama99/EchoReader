@@ -45,9 +45,10 @@ begin
   get diagnostics count_moved=row_count;
   if count_moved <> (select count(*) from public.purchase_recovery_items where digest=p_digest) then raise exception 'Recovery state mismatch'; end if;
   update public.purchase_recovery_codes set claimed_at=now() where digest=p_digest;
-  -- The one-time code remains consumed, but the purchase can be escrowed again
-  -- if the new owner later deletes their account.
+  -- Remove the consumed digest after transfer; a missing code is not reusable,
+  -- and the purchase can be escrowed again if its new owner deletes an account.
   delete from public.purchase_recovery_items where digest=p_digest;
+  delete from public.purchase_recovery_codes where digest=p_digest and claimed_at is not null;
   return count_moved;
 end $$;
 revoke all on function public.experiment_escrow_purchases(uuid,text) from public,anon,authenticated;

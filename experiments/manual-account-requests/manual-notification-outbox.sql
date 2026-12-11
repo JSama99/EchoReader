@@ -2,7 +2,7 @@
 begin;
 create table public.manual_notification_outbox (
   request_id bigint not null references public.manual_account_requests(request_id),
-  kind text not null check(kind in ('operator-deletion','reader-deletion-complete','operator-restoration','reader-restoration-complete')),
+  kind text not null check(kind in ('operator-deletion','reader-deletion-complete','operator-restoration','reader-restoration-complete','operator-due-7','operator-due-2','operator-overdue')),
   created_at timestamptz not null default now(),
   claimed_at timestamptz,
   state text not null default 'pending' check(state in ('pending','sending','accepted','needs-review')),
@@ -61,6 +61,17 @@ revoke all on function public.experiment_claim_manual_notice() from public,anon,
 revoke all on function public.experiment_finish_manual_notice(bigint,text,boolean,text) from public,anon,authenticated;
 grant execute on function public.experiment_claim_manual_notice() to service_role;
 grant execute on function public.experiment_finish_manual_notice(bigint,text,boolean,text) to service_role;
+
+create function public.experiment_queue_due_notices()
+returns void language sql security definer set search_path='' as $$
+  insert into public.manual_notification_outbox(request_id,kind)
+    select request_id,case when queued_at<=now()-interval '30 days' then 'operator-overdue'
+      when queued_at<=now()-interval '28 days' then 'operator-due-2' else 'operator-due-7' end
+    from public.manual_account_requests where state='queued' and queued_at<=now()-interval '23 days'
+    on conflict do nothing;
+$$;
+revoke all on function public.experiment_queue_due_notices() from public,anon,authenticated;
+grant execute on function public.experiment_queue_due_notices() to service_role;
 
 create table public.manual_notice_delivery_events (
   event_id text primary key check(length(event_id) between 1 and 200),

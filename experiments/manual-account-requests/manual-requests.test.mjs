@@ -73,6 +73,22 @@ test('a queued deletion stops new checkout reservations for that account',async(
   } finally {await db.close();}
 });
 
+test('an orphaned restoration request requires operator review instead of silently reusing its code',async()=>{
+  const db=await fixture();const third='00000000-0000-4000-8000-000000000003';
+  try {
+    await db.query('select public.experiment_issue_deletion_code($1,$2)',[first,digest]);
+    await db.query('select public.experiment_queue_deletion($1,$2)',[first,digest]);
+    await db.query('delete from auth.users where id=$1',[first]);
+    await db.query('select public.experiment_finalize_deletion($1)',[1]);
+    await db.query('select public.experiment_request_restoration($1,$2)',[second,digest]);
+    await db.query('delete from auth.users where id=$1',[second]);
+    await db.query('insert into auth.users values ($1,$2,now())',[third,'third@example.invalid']);
+    await assert.rejects(db.query('select public.experiment_request_restoration($1,$2)',[third,digest]));
+    const row=(await db.query('select restoration_user_id,restoration_requested_at from public.manual_account_requests')).rows[0];
+    assert.equal(row.restoration_user_id,null);assert.ok(row.restoration_requested_at);
+  } finally {await db.close();}
+});
+
 test('service and database cooperate without storing the recovery code',async()=>{
   const db=await fixture();
   const deps={authenticate:async token=>token==='first'?{id:first}:token==='second'?{id:second}:null,

@@ -9,7 +9,7 @@ create table public.manual_account_requests (
   pending_subject_id uuid,
   -- Temporarily retained for a completion notice, then cleared by the operator.
   completion_email text,
-  recovery_digest text not null unique check (recovery_digest ~ '^[0-9a-f]{64}$'),
+  recovery_digest text unique check (recovery_digest is null or recovery_digest ~ '^[0-9a-f]{64}$'),
   state text not null check (state in ('issued','queued','completed')),
   created_at timestamptz not null default now(),
   queued_at timestamptz,
@@ -66,7 +66,7 @@ begin
   select email into verified_email from auth.users where id=p_user and email_confirmed_at is not null;
   if verified_email is null then raise exception 'Invalid request'; end if;
   update public.manual_account_requests set restoration_user_id=p_user,restoration_requested_at=now(),restoration_completion_email=verified_email
-    where recovery_digest=p_digest and state='completed' and restoration_user_id is null and restoration_completed_at is null;
+    where recovery_digest=p_digest and state='completed' and restoration_user_id is null and restoration_requested_at is null and restoration_completed_at is null;
   if not found then raise exception 'Invalid or unavailable recovery code'; end if;
 end $$;
 revoke all on function public.experiment_issue_deletion_code(uuid,text) from public,anon,authenticated;

@@ -21,3 +21,7 @@ The owner selected completion within 30 days. A signed-in reader requests deleti
 - Safe retry and recovery after every partial failure; cancellation and lost-code support; Stripe webhook replay and race handling; a tested private deployment and real-device test.
 - Privacy policy and App Store disclosure that accurately describe the temporary completion email, the recovery code digest, the retained transaction information, and deletion and restoration handling.
 - Review the exact build source and production database migration, then obtain the owner's explicit deployment authorization. No live data should be modified during preparation.
+
+## Private simulator check
+
+A reconstructed iOS development build compiled and ran in a separate simulator using a synthetic account and a loopback-only fake request service. The deletion flow displayed the recovery code and acknowledged submission after confirmation; the restoration flow accepted the synthetic code and acknowledged its request. This checks the screens and client interaction only. It does not verify the original TestFlight source, real purchase transfers, a real authentication provider, delivery of emails, or behavior on an iPhone. The test-only app copy must never be released.

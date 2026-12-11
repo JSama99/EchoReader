@@ -10,7 +10,7 @@ create table public.manual_account_requests (
   pending_subject_id uuid,
   -- Temporarily retained for a completion notice, then cleared by the operator.
   completion_email text,
-  recovery_digest text not null unique check (recovery_digest ~ '^[0-9a-f]{64}$'),
+  recovery_digest text unique check (recovery_digest is null or recovery_digest ~ '^[0-9a-f]{64}$'),
   state text not null check (state in ('issued','queued','completed')),
   created_at timestamptz not null default now(),
   queued_at timestamptz,
@@ -67,7 +67,7 @@ begin
   select email into verified_email from auth.users where id=p_user and email_confirmed_at is not null;
   if verified_email is null then raise exception 'Invalid request'; end if;
   update public.manual_account_requests set restoration_user_id=p_user,restoration_requested_at=now(),restoration_completion_email=verified_email
-    where recovery_digest=p_digest and state='completed' and restoration_user_id is null and restoration_completed_at is null;
+    where recovery_digest=p_digest and state='completed' and restoration_user_id is null and restoration_requested_at is null and restoration_completed_at is null;
   if not found then raise exception 'Invalid or unavailable recovery code'; end if;
 end $$;
 revoke all on function public.manual_issue_deletion_code(uuid,text) from public,anon,authenticated;
@@ -140,6 +140,14 @@ begin
   -- Unconfirmed codes are short-lived and must not retain an email indefinitely.
   delete from public.manual_account_requests where state='issued' and created_at<now()-interval '24 hours';
   delete from public.manual_request_rate_limits where hour_start<now()-interval '48 hours';
+  -- Retain addresses briefly after confirmed delivery for bounce follow-up.
+  -- Never purge an address for an unconfirmed or problematic notice.
+  update public.manual_account_requests r set completion_email=null
+    where completion_email is not null and exists(select 1 from public.manual_notification_outbox o
+      where o.request_id=r.request_id and o.kind='reader-deletion-complete' and o.delivered_at<now()-interval '7 days' and o.delivery_issue_at is null);
+  update public.manual_account_requests r set restoration_completion_email=null
+    where restoration_completion_email is not null and exists(select 1 from public.manual_notification_outbox o
+      where o.request_id=r.request_id and o.kind='reader-restoration-complete' and o.delivered_at<now()-interval '7 days' and o.delivery_issue_at is null);
 end $$;
 revoke all on function public.manual_cleanup_requests() from public,anon,authenticated;
 grant execute on function public.manual_cleanup_requests() to service_role;
@@ -148,7 +156,7 @@ grant execute on function public.manual_cleanup_requests() to service_role;
 -- ISOLATED EXPERIMENT ONLY. No email is sent by this SQL.
 create table public.manual_notification_outbox (
   request_id bigint not null references public.manual_account_requests(request_id),
-  kind text not null check(kind in ('operator-deletion','reader-deletion-complete','operator-restoration','reader-restoration-complete')),
+  kind text not null check(kind in ('operator-deletion','reader-deletion-complete','operator-restoration','reader-restoration-complete','operator-due-7','operator-due-2','operator-overdue')),
   created_at timestamptz not null default now(),
   claimed_at timestamptz,
   state text not null default 'pending' check(state in ('pending','sending','accepted','needs-review')),
@@ -207,6 +215,17 @@ revoke all on function public.manual_claim_notice() from public,anon,authenticat
 revoke all on function public.manual_finish_notice(bigint,text,boolean,text) from public,anon,authenticated;
 grant execute on function public.manual_claim_notice() to service_role;
 grant execute on function public.manual_finish_notice(bigint,text,boolean,text) to service_role;
+
+create function public.manual_queue_due_notices()
+returns void language sql security definer set search_path='' as $$
+  insert into public.manual_notification_outbox(request_id,kind)
+    select request_id,case when queued_at<=now()-interval '30 days' then 'operator-overdue'
+      when queued_at<=now()-interval '28 days' then 'operator-due-2' else 'operator-due-7' end
+    from public.manual_account_requests where state='queued' and queued_at<=now()-interval '23 days'
+    on conflict do nothing;
+$$;
+revoke all on function public.manual_queue_due_notices() from public,anon,authenticated;
+grant execute on function public.manual_queue_due_notices() to service_role;
 
 create table public.manual_notice_delivery_events (
   event_id text primary key check(length(event_id) between 1 and 200),
@@ -345,9 +364,10 @@ begin
   get diagnostics count_moved=row_count;
   if count_moved <> (select count(*) from public.purchase_recovery_items where digest=p_digest) then raise exception 'Recovery state mismatch'; end if;
   update public.purchase_recovery_codes set claimed_at=now() where digest=p_digest;
-  -- The one-time code remains consumed, but the purchase can be escrowed again
-  -- if the new owner later deletes their account.
+  -- Remove the consumed digest after transfer; a missing code is not reusable,
+  -- and the purchase can be escrowed again if its new owner deletes an account.
   delete from public.purchase_recovery_items where digest=p_digest;
+  delete from public.purchase_recovery_codes where digest=p_digest and claimed_at is not null;
   return count_moved;
 end $$;
 revoke all on function public.manual_escrow_purchases(uuid,text) from public,anon,authenticated;
@@ -375,6 +395,28 @@ begin
   return n;
 end $$;
 
+-- On a failed/ambiguous auth deletion, restore access only if the original
+-- auth row still exists. Locking it serializes this check with deletion.
+create function public.manual_rollback_secured_request(p_request bigint)
+returns boolean language plpgsql security definer set search_path='' as $$
+declare req public.manual_account_requests%rowtype; n integer;
+begin
+  select * into req from public.manual_account_requests where request_id=p_request and state='queued' for update;
+  if not found or req.secured_purchase_count is null then raise exception 'Request unavailable'; end if;
+  if req.original_user_id is null then return false; end if;
+  perform 1 from auth.users where id=req.original_user_id for update;
+  if not found then return false; end if;
+  if not exists(select 1 from public.purchase_recovery_codes where digest=req.recovery_digest and claimed_at is null) then raise exception 'Recovery state mismatch'; end if;
+  update public.chapter_purchases p set user_id=req.original_user_id
+    from public.purchase_recovery_items i where i.digest=req.recovery_digest and i.checkout_session_id=p.checkout_session_id and p.user_id is null;
+  get diagnostics n=row_count;
+  if n<>req.secured_purchase_count then raise exception 'Recovery state mismatch'; end if;
+  delete from public.purchase_recovery_items where digest=req.recovery_digest;
+  delete from public.purchase_recovery_codes where digest=req.recovery_digest and claimed_at is null;
+  update public.manual_account_requests set secured_purchase_count=null where request_id=p_request;
+  return true;
+end $$;
+
 create function public.manual_restore_request_purchases(p_request bigint)
 returns integer language plpgsql security definer set search_path='' as $$
 declare req public.manual_account_requests%rowtype; n integer;
@@ -384,7 +426,7 @@ begin
   if req.restored_purchase_count is not null then return req.restored_purchase_count; end if;
   if req.restoration_user_id is null or req.restoration_requested_at is null then raise exception 'Restoration not requested'; end if;
   n:=public.manual_claim_purchases(req.restoration_user_id,req.recovery_digest);
-  update public.manual_account_requests set restored_purchase_count=n,restoration_completed_at=now() where request_id=p_request;
+  update public.manual_account_requests set restored_purchase_count=n,restoration_completed_at=now(),recovery_digest=null where request_id=p_request;
   return n;
 end $$;
 
@@ -400,9 +442,11 @@ begin
 end $$;
 revoke all on function public.manual_secure_request_purchases(bigint) from public,anon,authenticated;
 revoke all on function public.manual_restore_request_purchases(bigint) from public,anon,authenticated;
+revoke all on function public.manual_rollback_secured_request(bigint) from public,anon,authenticated;
 revoke all on function public.manual_finalize_deletion(bigint) from public,anon,authenticated;
 grant execute on function public.manual_secure_request_purchases(bigint) to service_role;
 grant execute on function public.manual_restore_request_purchases(bigint) to service_role;
+grant execute on function public.manual_rollback_secured_request(bigint) to service_role;
 grant execute on function public.manual_finalize_deletion(bigint) to service_role;
 
 commit;
