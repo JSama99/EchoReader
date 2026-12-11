@@ -1,0 +1,22 @@
+import {notFound} from 'next/navigation';
+import Link from 'next/link';
+import {GET} from '@/app/api/operator/account-requests/[requestId]/checkouts/route';
+import type {Metadata} from 'next';
+
+export const dynamic='force-dynamic';
+export const revalidate=0;
+export const metadata:Metadata={robots:{index:false,follow:false}};
+export default async function CheckoutReview({params}:{params:Promise<{requestId:string}>}) {
+  const result=await GET(new Request('https://flamesigil.online/operator/account-requests'),{params});
+  if(result.status===404) notFound();
+  if(!result.ok) return <main><h1>Checkout review unavailable</h1><p>Please try again later.</p></main>;
+  const data:{entries:{chapter:string;result:string}[];more:boolean}=await result.json();
+  return <main style={{maxWidth:'48rem',margin:'4rem auto',padding:'0 1.5rem'}}>
+    <p><Link href="/operator/account-requests">← Account requests</Link></p>
+    <h1>Checkout review</h1>
+    <p>This is a preliminary, read-only check. Reconcile existing Stripe sessions and payment events before deleting the account.</p>
+    {!data.entries.length ? <p>No checkout reservations were found. Payment-event review is still required.</p> :
+      <ul>{data.entries.map((entry,index)=><li key={`${entry.chapter}-${index}`}>{entry.chapter}: {entry.result==='reconciled'?'record matches — verify payment events':'needs review'}</li>)}</ul>}
+    {data.more && <p role="status">More than 100 reservations exist; only the first 100 are shown. Review the rest before proceeding.</p>}
+  </main>;
+}

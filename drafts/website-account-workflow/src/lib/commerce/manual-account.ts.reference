@@ -1,0 +1,30 @@
+import {createRecoveryCode,recoveryCodeDigest} from './recovery-code';
+
+export type AccountRequestAction='issue'|'queue'|'restore';
+type Dependencies={
+  authenticate:(token:string)=>Promise<string|null>;
+  rateLimit:(user:string,action:AccountRequestAction)=>Promise<boolean>;
+  issue:(user:string,digest:string)=>Promise<void>;
+  queue:(user:string,digest:string)=>Promise<void>;
+  restore:(user:string,digest:string)=>Promise<void>;
+};
+
+/** Core request handling. Callers must provide verified auth and durable limits. */
+export async function handleAccountRequest(input:{token:string;action:AccountRequestAction;code?:unknown},deps:Dependencies) {
+  if(!input.token) throw new Error('Invalid request');
+  const user=await deps.authenticate(input.token);
+  if(!user || !await deps.rateLimit(user,input.action)) throw new Error('Invalid request');
+  if(input.action==='issue') {
+    const code=createRecoveryCode();
+    await deps.issue(user,recoveryCodeDigest(code));
+    return {status:'save-code' as const,code};
+  }
+  if(typeof input.code!=='string') throw new Error('Invalid request');
+  const digest=recoveryCodeDigest(input.code);
+  if(input.action==='queue') {
+    await deps.queue(user,digest);
+    return {status:'queued' as const};
+  }
+  await deps.restore(user,digest);
+  return {status:'restoration-requested' as const};
+}

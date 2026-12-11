@@ -1,0 +1,34 @@
+type PendingRequest={state:string;originalUserId:string|null;pendingSubjectId:string|null;securedPurchaseCount:number|null};
+type OperatorDependencies={
+  load:()=>Promise<PendingRequest|null>;
+  hasUnresolvedCheckouts:(userId:string)=>Promise<boolean>;
+  securePurchases:()=>Promise<void>;
+  rollbackIfAccountExists:()=>Promise<boolean>;
+  deleteAccount:(userId:string)=>Promise<void>;
+  finalize:()=>Promise<void>;
+};
+
+/** Draft orchestration. Operator authentication and the database's final checks are mandatory. */
+export async function processManualDeletion(deps:OperatorDependencies):Promise<void> {
+  const isSecured=(count:number|null)=>Number.isSafeInteger(count) && (count as number)>=0;
+  const request=await deps.load();
+  if(!request || request.state!=='queued' || !request.pendingSubjectId) throw new Error('Request unavailable');
+  if(request.originalUserId && request.originalUserId!==request.pendingSubjectId) throw new Error('Account identity mismatch');
+  if(request.originalUserId) {
+    // A read-only preflight alone is insufficient; the database operation must
+    // also reject unresolved reservations and serialize against new checkouts.
+    if(await deps.hasUnresolvedCheckouts(request.originalUserId)) throw new Error('Checkout review required');
+    await deps.securePurchases();
+    const secured=await deps.load();
+    if(!secured || secured.state!=='queued' || secured.originalUserId!==request.originalUserId || secured.pendingSubjectId!==request.pendingSubjectId || !isSecured(secured.securedPurchaseCount)) throw new Error('Purchases not secured');
+    try {await deps.deleteAccount(request.originalUserId);}
+    catch {
+      // If deletion actually succeeded despite a network error, the database
+      // refuses rollback; the next attempt can verify and finish the request.
+      try {await deps.rollbackIfAccountExists();} catch { /* Operator review remains required. */ }
+      throw new Error('Deletion not confirmed; review required');
+    }
+  } else if(!isSecured(request.securedPurchaseCount)) throw new Error('Purchases not secured');
+  // The transactional database function must verify auth deletion and escrow.
+  await deps.finalize();
+}

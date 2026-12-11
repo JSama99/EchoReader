@@ -1,0 +1,32 @@
+import {afterEach,describe,expect,it,vi} from 'vitest';
+import {Webhook} from 'svix';
+const {rpc}=vi.hoisted(()=>({rpc:vi.fn()}));
+vi.mock('@/lib/commerce/server',()=>({commerceAdmin:()=>({rpc})}));
+import {POST} from './route';
+const secret=`whsec_${Buffer.alloc(32,7).toString('base64')}`;
+function enable(){vi.stubEnv('ACCOUNT_NOTICE_WEBHOOK_ENABLED','true');vi.stubEnv('ACCOUNT_NOTICE_WEBHOOK_SECRET',secret);vi.stubEnv('ACCOUNT_REQUESTS_FROM_EMAIL','notices@example.invalid');vi.stubEnv('ACCOUNT_REQUESTS_PROJECT_URL','https://example.supabase.co');vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL','https://example.supabase.co');}
+function request(payload:string,valid=true){
+  const id='evt_1',seconds=Math.floor(Date.now()/1000),signature=valid?new Webhook(secret).sign(id,new Date(seconds*1000),payload):'v1,invalid';
+  return new Request('https://flamesigil.online/api/operator/account-notices/delivery',{method:'POST',headers:{'svix-id':id,'svix-timestamp':String(seconds),'svix-signature':signature},body:payload});
+}
+afterEach(()=>{vi.unstubAllEnvs();vi.clearAllMocks();});
+describe('signed notice delivery events',()=>{
+  it('is disabled by default and rejects invalid signatures',async()=>{
+    vi.stubEnv('ACCOUNT_NOTICE_WEBHOOK_ENABLED','');expect((await POST(request('{}'))).status).toBe(503);
+    enable();expect((await POST(request('{}',false))).status).toBe(400);expect(rpc).not.toHaveBeenCalled();
+  });
+  it('records a verified delivery for the provider message ID',async()=>{
+    enable();rpc.mockResolvedValue({error:null});
+    expect((await POST(request(JSON.stringify({type:'email.delivered',data:{email_id:'message',from:'notices@example.invalid'}})))).status).toBe(200);
+    expect(rpc).toHaveBeenCalledWith('manual_record_notice_delivery',{p_provider_id:'message',p_event_id:'evt_1',p_status:'delivered'});
+  });
+  it('asks the provider to retry when the notice is not yet recorded',async()=>{
+    enable();rpc.mockResolvedValue({error:{message:'not ready'}});
+    expect((await POST(request(JSON.stringify({type:'email.bounced',data:{email_id:'message',from:'notices@example.invalid'}})))).status).toBe(503);
+    rpc.mockRejectedValue(new Error('network'));
+    expect((await POST(request(JSON.stringify({type:'email.delivered',data:{email_id:'message',from:'notices@example.invalid'}})))).status).toBe(503);
+  });
+  it('ignores events from unrelated senders',async()=>{
+    enable();expect((await POST(request(JSON.stringify({type:'email.delivered',data:{email_id:'other',from:'newsletter@example.invalid'}})))).status).toBe(200);expect(rpc).not.toHaveBeenCalled();
+  });
+});

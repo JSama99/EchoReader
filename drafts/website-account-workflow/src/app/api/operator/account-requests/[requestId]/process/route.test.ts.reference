@@ -1,0 +1,49 @@
+import {afterEach,describe,expect,it,vi} from 'vitest';
+const {getUser,admin,processDeletion,review}=vi.hoisted(()=>({getUser:vi.fn(),admin:vi.fn(),processDeletion:vi.fn(),review:vi.fn()}));
+vi.mock('@/lib/reader-auth',()=>({readerAuth:async()=>({auth:{getUser}})}));
+vi.mock('@/lib/commerce/server',()=>({commerceAdmin:admin}));
+vi.mock('@/lib/commerce/manual-operator',()=>({processManualDeletion:processDeletion}));
+vi.mock('../checkouts/route',()=>({GET:review}));
+import {POST} from './route';
+const site='https://flamesigil.online';
+const params={params:Promise.resolve({requestId:'5'})};
+const request=(body:string,origin=site)=>new Request(`${site}/api/operator/account-requests/5/process`,{method:'POST',headers:{Origin:origin,'Content-Type':'application/x-www-form-urlencoded'},body});
+function enable(){vi.stubEnv('ACCOUNT_MANUAL_REQUESTS_ENABLED','true');vi.stubEnv('ACCOUNT_REQUESTS_ORIGIN',site);vi.stubEnv('ACCOUNT_REQUESTS_OPERATOR_USER_ID','owner');vi.stubEnv('ACCOUNT_REQUESTS_PROJECT_URL','https://example.supabase.co');vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL','https://example.supabase.co');}
+afterEach(()=>{vi.unstubAllEnvs();vi.clearAllMocks();});
+describe('operator processing',()=>{
+  it('fails closed without deployment configuration or for another origin or user',async()=>{
+    vi.stubEnv('ACCOUNT_MANUAL_REQUESTS_ENABLED','');expect((await POST(request('action=delete&confirm=yes'),params)).status).toBe(503);
+    enable();expect((await POST(request('action=delete&confirm=yes','https://evil.example'),params)).status).toBe(403);
+    getUser.mockResolvedValue({data:{user:{id:'other'}},error:null});expect((await POST(request('action=delete&confirm=yes'),params)).status).toBe(404);
+    expect(admin).not.toHaveBeenCalled();expect(processDeletion).not.toHaveBeenCalled();
+  });
+  it('requires explicit confirmation and does not accept client-selected user IDs',async()=>{
+    enable();getUser.mockResolvedValue({data:{user:{id:'owner'}},error:null});
+    expect((await POST(request('action=delete'),params)).status).toBe(400);
+    expect((await POST(request('action=delete&confirm=yes&user=other'),params)).status).toBe(400);
+    expect(admin).not.toHaveBeenCalled();
+  });
+  it('restores only the server-selected request after operator confirmation',async()=>{
+    enable();getUser.mockResolvedValue({data:{user:{id:'owner'}},error:null});
+    const rpc=vi.fn(async()=>({error:null}));admin.mockReturnValue({rpc});
+    expect((await POST(request('action=restore&confirm=yes'),params)).status).toBe(303);
+    expect(rpc).toHaveBeenCalledWith('manual_restore_request_purchases',{p_request:5});
+  });
+  it('never releases an unresolved checkout',async()=>{
+    enable();getUser.mockResolvedValue({data:{user:{id:'owner'}},error:null});
+    const rpc=vi.fn();admin.mockReturnValue({rpc});
+    review.mockResolvedValue(new Response(JSON.stringify({more:false,entries:[{chapter:'chapter',reservationId:'reservation',result:'needs-review'}]}),{status:200}));
+    const response=await POST(request('action=reconcile&confirm=yes'),params);
+    expect(response.status).toBe(303);expect(response.headers.get('location')).toContain('status=unavailable');expect(rpc).not.toHaveBeenCalled();
+  });
+  it('releases only reservations that still match the verified review',async()=>{
+    enable();getUser.mockResolvedValue({data:{user:{id:'owner'}},error:null});
+    review.mockResolvedValue(new Response(JSON.stringify({more:false,entries:[{chapter:'chapter',reservationId:'reservation',result:'reconciled'}]}),{status:200}));
+    const rpc=vi.fn(async()=>({error:null}));
+    const results:Record<string,unknown>={manual_account_requests:{data:{state:'queued',pending_subject_id:'reader'},error:null},chapter_checkout_reservations:{data:[{chapter_id:'chapter',reservation_id:'reservation'}],error:null}};
+    admin.mockReturnValue({rpc,from:(table:string)=>{const q={select:()=>q,eq:()=>q,maybeSingle:async()=>results[table],limit:async()=>results[table]};return q;}});
+    const response=await POST(request('action=reconcile&confirm=yes'),params);
+    expect(response.status).toBe(303);expect(response.headers.get('location')).toContain('status=processed');
+    expect(rpc).toHaveBeenCalledWith('release_chapter_checkout',{p_user:'reader',p_chapter:'chapter',p_reservation:'reservation'});
+  });
+});

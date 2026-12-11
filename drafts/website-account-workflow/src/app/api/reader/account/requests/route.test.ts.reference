@@ -1,0 +1,44 @@
+import {afterEach,describe,expect,it,vi} from 'vitest';
+const {getUser,rpc}=vi.hoisted(()=>({getUser:vi.fn(),rpc:vi.fn()}));
+vi.mock('@/lib/commerce/server',()=>({commerceAdmin:()=>({auth:{getUser},rpc})}));
+import {POST} from './route';
+
+const endpoint='https://flamesigil.online/api/reader/account/requests';
+function request(body:unknown,authorization='Bearer token') {
+  return new Request(endpoint,{method:'POST',headers:{'Content-Type':'application/json',Authorization:authorization},body:JSON.stringify(body)});
+}
+function enable() {
+  vi.stubEnv('ACCOUNT_MANUAL_REQUESTS_ENABLED','true');
+  vi.stubEnv('ACCOUNT_REQUESTS_ORIGIN','https://flamesigil.online');
+  vi.stubEnv('ACCOUNT_REQUESTS_PROJECT_URL','https://example.supabase.co');
+  vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL','https://example.supabase.co');
+}
+afterEach(()=>{vi.unstubAllEnvs();vi.clearAllMocks();});
+describe('account request route',()=>{
+  it('is unavailable by default',async()=>{
+    vi.stubEnv('ACCOUNT_MANUAL_REQUESTS_ENABLED','');
+    expect((await POST(request({action:'issue'}))).status).toBe(503);
+    expect(getUser).not.toHaveBeenCalled();
+  });
+  it('uses verified identity and stores only the digest',async()=>{
+    enable();getUser.mockResolvedValue({data:{user:{id:'verified-user'}},error:null});
+    rpc.mockImplementation(async(name:string)=>({data:name==='manual_allow_account_request'?true:null,error:null}));
+    const response=await POST(request({action:'issue'}));
+    expect(response.status).toBe(200);
+    const result=await response.json();
+    expect(result.code).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const issued=rpc.mock.calls.find(([name])=>name==='manual_issue_deletion_code');
+    expect(issued?.[1].p_user).toBe('verified-user');
+    expect(issued?.[1].p_digest).not.toBe(result.code);
+    expect(response.headers.get('cache-control')).toContain('no-store');
+  });
+  it('rejects untrusted origins, caller-supplied identities and wrong project configuration',async()=>{
+    enable();
+    const hostile=new Request(endpoint,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer token',Origin:'https://other.example'},body:'{"action":"issue"}'});
+    expect((await POST(hostile)).status).toBe(403);
+    expect((await POST(request({action:'issue',userId:'other'}))).status).toBe(400);
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL','https://different.supabase.co');
+    expect((await POST(request({action:'issue'}))).status).toBe(503);
+    expect(getUser).not.toHaveBeenCalled();
+  });
+});

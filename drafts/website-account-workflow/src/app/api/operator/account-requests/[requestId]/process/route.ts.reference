@@ -1,0 +1,70 @@
+import {NextResponse} from 'next/server';
+import {readerAuth} from '@/lib/reader-auth';
+import {commerceAdmin} from '@/lib/commerce/server';
+import {processManualDeletion} from '@/lib/commerce/manual-operator';
+import {GET as reviewCheckouts} from '../checkouts/route';
+
+export const runtime='nodejs';
+export const dynamic='force-dynamic';
+const reply=(message:string,status:number)=>NextResponse.json({message},{status,headers:{'Cache-Control':'private, no-store'}});
+
+async function body(request:Request):Promise<string> {
+  if(!request.body) return '';
+  const reader=request.body.getReader(),chunks:Uint8Array[]=[];let size=0;
+  try {while(true){const {done,value}=await reader.read();if(done) break;size+=value.byteLength;if(size>1024){await reader.cancel();throw Error();}chunks.push(value);}}
+  finally {reader.releaseLock();}
+  const bytes=new Uint8Array(size);let offset=0;
+  for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+  return new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+}
+
+/** Disabled draft: owner-only, explicit confirmation, no automatic checkout release. */
+export async function POST(request:Request,{params}:{params:Promise<{requestId:string}>}) {
+  const origin=process.env.ACCOUNT_REQUESTS_ORIGIN,ownerId=process.env.ACCOUNT_REQUESTS_OPERATOR_USER_ID,project=process.env.ACCOUNT_REQUESTS_PROJECT_URL;
+  if(process.env.ACCOUNT_MANUAL_REQUESTS_ENABLED!=='true' || !origin || !ownerId || !project || project!==process.env.NEXT_PUBLIC_SUPABASE_URL || new URL(request.url).origin!==origin) return reply('Unavailable.',503);
+  if(request.headers.get('origin')!==origin) return reply('Invalid request.',403);
+  if(!/^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(request.headers.get('content-type')||'')) return reply('Invalid request.',415);
+  const {requestId}=await params;
+  if(!/^[1-9]\d{0,14}$/.test(requestId)) return reply('Not found.',404);
+  try {
+    const {data,error}=await (await readerAuth(true)).auth.getUser();
+    if(error || data.user?.id!==ownerId) return reply('Not found.',404);
+    const form=new URLSearchParams(await body(request));
+    if(form.getAll('action').length!==1 || form.getAll('confirm').length!==1 || form.get('confirm')!=='yes' || [...form.keys()].some(key=>!['action','confirm'].includes(key))) return reply('Invalid request.',400);
+    const action=form.get('action');
+    if(action!=='delete' && action!=='restore' && action!=='reconcile') return reply('Invalid request.',400);
+    const db=commerceAdmin();
+    const rpc=async(name:string)=>{const {error:rpcError}=await db.rpc(name,{p_request:Number(requestId)});if(rpcError) throw rpcError;};
+    if(action==='reconcile') {
+      // Re-fetch current Stripe states server-side; never trust a browser-provided result.
+      const review=await reviewCheckouts(request,{params:Promise.resolve({requestId})});
+      if(!review.ok) throw Error('Checkout review unavailable');
+      const evidence:{more:boolean;entries:{chapter:string;reservationId:string;result:string}[]}=await review.json();
+      if(evidence.more || evidence.entries.some(entry=>entry.result!=='reconciled')) throw Error('Checkout review required');
+      const found=await db.from('manual_account_requests').select('state,pending_subject_id').eq('request_id',requestId).maybeSingle();
+      if(found.error || found.data?.state!=='queued' || !found.data.pending_subject_id) throw Error('Request unavailable');
+      const user=found.data.pending_subject_id as string;
+      const reservations=await db.from('chapter_checkout_reservations').select('chapter_id,reservation_id').eq('user_id',user).limit(101);
+      if(reservations.error || !reservations.data || reservations.data.length!==evidence.entries.length || reservations.data.length>100) throw Error('Checkout state changed');
+      const checked=new Set(evidence.entries.map(entry=>`${entry.chapter}\0${entry.reservationId}`));
+      if(checked.size!==evidence.entries.length || reservations.data.some(row=>!checked.has(`${row.chapter_id}\0${row.reservation_id}`))) throw Error('Checkout state changed');
+      for(const row of reservations.data) {
+        const {error:releaseError}=await db.rpc('release_chapter_checkout',{p_user:user,p_chapter:row.chapter_id,p_reservation:row.reservation_id});
+        if(releaseError) throw releaseError;
+      }
+    } else if(action==='restore') await rpc('manual_restore_request_purchases');
+    else await processManualDeletion({
+      load:async()=>{
+        const {data:row,error:loadError}=await db.from('manual_account_requests').select('state,original_user_id,pending_subject_id,secured_purchase_count').eq('request_id',requestId).maybeSingle();
+        if(loadError) throw loadError;
+        return row?{state:row.state,originalUserId:row.original_user_id,pendingSubjectId:row.pending_subject_id,securedPurchaseCount:row.secured_purchase_count}:null;
+      },
+      hasUnresolvedCheckouts:async user=>{const {data:rows,error:queryError}=await db.from('chapter_checkout_reservations').select('reservation_id').eq('user_id',user).limit(1);if(queryError || !rows) throw Error('Unavailable');return rows.length>0;},
+      securePurchases:()=>rpc('manual_secure_request_purchases'),
+      rollbackIfAccountExists:async()=>{const {data:rolledBack,error:rollbackError}=await db.rpc('manual_rollback_secured_request',{p_request:Number(requestId)});if(rollbackError) throw rollbackError;return rolledBack===true;},
+      deleteAccount:async user=>{const {error:deleteError}=await db.auth.admin.deleteUser(user);if(deleteError) throw deleteError;},
+      finalize:()=>rpc('manual_finalize_deletion'),
+    });
+    return NextResponse.redirect(new URL('/operator/account-requests?status=processed',origin),303);
+  } catch {return NextResponse.redirect(new URL('/operator/account-requests?status=unavailable',origin),303);}
+}

@@ -1,0 +1,64 @@
+import {NextResponse} from 'next/server';
+import {commerceAdmin} from '@/lib/commerce/server';
+import {handleAccountRequest,type AccountRequestAction} from '@/lib/commerce/manual-account';
+
+export const runtime='nodejs';
+export const dynamic='force-dynamic';
+const reply=(body:unknown,status:number)=>NextResponse.json(body,{status,headers:{'Cache-Control':'private, no-store','Vary':'Authorization'}});
+
+async function limitedBody(request:Request):Promise<string> {
+  if(!request.body) return '';
+  const reader=request.body.getReader();
+  const chunks:Uint8Array[]=[];let length=0;
+  try {
+    while(true) {
+      const {done,value}=await reader.read();
+      if(done) break;
+      length+=value.byteLength;
+      if(length>1024) {await reader.cancel();throw new Error('Invalid request');}
+      chunks.push(value);
+    }
+  } finally {reader.releaseLock();}
+  const bytes=new Uint8Array(length);let offset=0;
+  for(const chunk of chunks) {bytes.set(chunk,offset);offset+=chunk.byteLength;}
+  return new TextDecoder().decode(bytes);
+}
+
+export async function POST(request:Request) {
+  // The migration and operator process do not exist yet. Never enable this flag
+  // until the whole workflow, notifications and payment races are verified.
+  if(process.env.ACCOUNT_MANUAL_REQUESTS_ENABLED!=='true') return reply({message:'Account requests are unavailable.'},503);
+  const configuredOrigin=process.env.ACCOUNT_REQUESTS_ORIGIN;
+  const configuredProject=process.env.ACCOUNT_REQUESTS_PROJECT_URL;
+  if(!configuredOrigin || !configuredProject || process.env.NEXT_PUBLIC_SUPABASE_URL!==configuredProject || new URL(request.url).origin!==configuredOrigin) return reply({message:'Account requests are unavailable.'},503);
+  const origin=request.headers.get('origin');
+  if(origin && origin!==configuredOrigin) return reply({message:'Invalid request.'},403);
+  if(!/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type')||'')) return reply({message:'Invalid request.'},415);
+  const bearer=/^Bearer ([^\s]+)$/.exec(request.headers.get('authorization')||'');
+  if(!bearer) return reply({message:'Sign in to continue.'},401);
+  if(Number(request.headers.get('content-length')||0)>1024) return reply({message:'Invalid request.'},413);
+  let input:{action:AccountRequestAction;code?:unknown};
+  try {
+    const value:unknown=JSON.parse(await limitedBody(request));
+    if(!value || typeof value!=='object' || Array.isArray(value) || !('action' in value) || typeof value.action!=='string' || !['issue','queue','restore'].includes(value.action)) throw Error();
+    const action=value.action as AccountRequestAction;
+    const allowed=action==='issue'?['action']:['action','code'];
+    if(Object.keys(value).some(key=>!allowed.includes(key))) throw Error();
+    input={action,code:'code' in value?value.code:undefined};
+  } catch {return reply({message:'Invalid request.'},400);}
+  try {
+    const db=commerceAdmin();
+    const run=async(name:string,user:string,digest:string)=>{
+      const {error}=await db.rpc(name,{p_user:user,p_digest:digest});
+      if(error) throw error;
+    };
+    const result=await handleAccountRequest({token:bearer[1],...input},{
+      authenticate:async token=>{const {data,error}=await db.auth.getUser(token);return error?null:data.user?.id??null;},
+      rateLimit:async(user,action)=>{const {data,error}=await db.rpc('manual_allow_account_request',{p_user:user,p_action:action});if(error) throw error;return data===true;},
+      issue:(user,digest)=>run('manual_issue_deletion_code',user,digest),
+      queue:(user,digest)=>run('manual_queue_deletion',user,digest),
+      restore:(user,digest)=>run('manual_request_restoration',user,digest),
+    });
+    return reply(result,200);
+  } catch {return reply({message:'Request could not be completed.'},400);}
+}

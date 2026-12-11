@@ -1,0 +1,52 @@
+import {Webhook} from 'svix';
+import {NextResponse} from 'next/server';
+import {commerceAdmin} from '@/lib/commerce/server';
+
+export const runtime='nodejs';
+export const dynamic='force-dynamic';
+const reply=(status:number)=>NextResponse.json({received:status===200},{status,headers:{'Cache-Control':'private, no-store'}});
+
+async function rawBody(request:Request):Promise<string> {
+  if(!request.body) return '';
+  const reader=request.body.getReader(),chunks:Uint8Array[]=[];let length=0;
+  try {
+    while(true) {
+      const {done,value}=await reader.read();if(done) break;
+      length+=value.byteLength;if(length>65536) {await reader.cancel();throw Error('Too large');}
+      chunks.push(value);
+    }
+  } finally {reader.releaseLock();}
+  const bytes=new Uint8Array(length);let offset=0;
+  for(const chunk of chunks) {bytes.set(chunk,offset);offset+=chunk.byteLength;}
+  return new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+}
+
+/** Disabled draft: configure a private endpoint and verify with test notices first. */
+export async function POST(request:Request) {
+  const secret=process.env.ACCOUNT_NOTICE_WEBHOOK_SECRET,project=process.env.ACCOUNT_REQUESTS_PROJECT_URL,from=process.env.ACCOUNT_REQUESTS_FROM_EMAIL;
+  if(process.env.ACCOUNT_NOTICE_WEBHOOK_ENABLED!=='true' || !secret || !from || !project || project!==process.env.NEXT_PUBLIC_SUPABASE_URL) return reply(503);
+  const id=request.headers.get('svix-id'),timestamp=request.headers.get('svix-timestamp'),signature=request.headers.get('svix-signature');
+  if(!id || !timestamp || !signature || id.length>200) return reply(400);
+  let providerId:string,status:string;
+  try {
+    const payload=await rawBody(request);
+    new Webhook(secret).verify(payload,{'svix-id':id,'svix-timestamp':timestamp,'svix-signature':signature});
+    const event:unknown=JSON.parse(payload);
+    if(!event || typeof event!=='object' || !('type' in event) || typeof event.type!=='string') return reply(400);
+    if(event.type==='email.delivered') status='delivered';
+    else if(event.type==='email.bounced') status='bounced';
+    else if(event.type==='email.complained') status='complained';
+    else return reply(200);
+    if(!('data' in event) || !event.data || typeof event.data!=='object' || !('email_id' in event.data) || typeof event.data.email_id!=='string' || !event.data.email_id || event.data.email_id.length>200) return reply(400);
+    // Configure a sender dedicated to this workflow so unrelated newsletter
+    // events do not generate retries. Confirm provider formatting in private QA.
+    if(!('from' in event.data) || event.data.from!==from) return reply(200);
+    providerId=event.data.email_id;
+  } catch {return reply(400);}
+  try {
+    const {error}=await commerceAdmin().rpc('manual_record_notice_delivery',{p_provider_id:providerId,p_event_id:id,p_status:status});
+    // An event may arrive before provider acceptance is stored; ask for a retry.
+    if(error) return reply(503);
+    return reply(200);
+  } catch {return reply(503);}
+}

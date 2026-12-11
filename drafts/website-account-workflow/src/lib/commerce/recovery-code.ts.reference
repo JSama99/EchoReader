@@ -1,0 +1,13 @@
+import {createHash, randomBytes} from 'node:crypto';
+
+// Recovery codes are bearer secrets. Store only the digest and never log the code.
+const codePattern = /^[A-Za-z0-9_-]{43}$/;
+
+export function createRecoveryCode(): string {
+  return randomBytes(32).toString('base64url');
+}
+
+export function recoveryCodeDigest(code: string): string {
+  if (!codePattern.test(code)) throw new Error('Invalid recovery code');
+  return createHash('sha256').update('flame-sigil-purchase-recovery-v1\0').update(code, 'utf8').digest('hex');
+}

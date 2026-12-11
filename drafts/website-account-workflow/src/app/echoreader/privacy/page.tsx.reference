@@ -1,0 +1,28 @@
+import type {Metadata} from 'next';
+import Link from 'next/link';
+
+export const metadata: Metadata = {
+  title: 'EchoVerseReader Privacy Policy | TalonSight Technologies',
+  description: 'Learn how EchoVerseReader handles account and reading information.',
+};
+
+export default function EchoVerseReaderPrivacy() {
+  return <main style={{maxWidth:'48rem', margin:'0 auto', padding:'4rem 1.5rem 6rem', lineHeight:1.75}}>
+    <p><Link href="/">← Flame Sigil</Link></p>
+    <h1>EchoVerseReader Privacy Policy</h1>
+    <p>Last updated: December 9, 2026</p>
+    <p>TalonSight Technologies provides EchoVerseReader. This policy explains how we handle information when you use the app and how to contact us about privacy.</p>
+    <h2>Information you provide</h2>
+    <p>You can create a reader account using your email address. We use your email address and authentication information to send sign-in links, verify access, and operate your account. If you contact us, we receive the information you include in your message and use it to respond.</p>
+    <p>When you sign in, the app may check records associated with your account to determine which Flame Sigil chapters you have purchased and can access. Purchases made through the Flame Sigil website are subject to the information provided during that purchase.</p>
+    <h2>Information on your device</h2>
+    <p>The app stores information on your device, including reading progress, preferences, imported comics and Embers. Your sign-in session is stored on your device so you can remain signed in. Removing local app data does not necessarily remove an online account or data kept in a device backup.</p>
+    <h2>Service providers</h2>
+    <p>We use service providers to help operate the app, including Supabase for account authentication and providers that deliver sign-in email and host services. These providers may process information necessary to provide and secure their services. Apple operates the App Store and TestFlight under its own privacy policies.</p>
+    <h2>Retention and your choices</h2>
+    <p>We retain information for as long as needed to provide the service, respond to requests, protect the service, and meet applicable legal obligations. You can sign out in the app and contact us to request access, correction, or deletion of your account information. We may need to verify your request and retain information where required by law.</p>
+    <p>Privacy and account requests: <a href="mailto:jsama999@talonsight.com">jsama999@talonsight.com</a>.</p>
+    <h2>Changes</h2>
+    <p>We may update this policy when our practices change. The date above identifies the latest revision.</p>
+  </main>;
+}

@@ -1,0 +1,26 @@
+import {describe,expect,it} from 'vitest';
+import {reviewDeletionCheckout} from './deletion-checkout-review';
+
+const reservation={userId:'reader',chapterId:'chapter',reservationId:'reservation',sessionId:'session',environment:'live' as const};
+const session={id:'session',live:true,status:'complete' as const,paymentStatus:'paid' as const,readerId:'reader',clientReferenceId:'reader',chapterId:'chapter',reservationId:'reservation',paymentIntentId:'intent'};
+const ledger={sessionId:'session',userId:'reader',chapterId:'chapter',environment:'live' as const,paymentIntentId:'intent',status:'paid' as const};
+describe('checkout review before account deletion',()=>{
+  it('recognizes a paid session only when its payment record matches',()=>{
+    expect(reviewDeletionCheckout(reservation,session,ledger)).toBe('reconciled');
+    expect(reviewDeletionCheckout(reservation,session,{...ledger,userId:'other'})).toBe('needs-review');
+    expect(reviewDeletionCheckout(reservation,session,{...ledger,status:'disputed'})).toBe('needs-review');
+    expect(reviewDeletionCheckout(reservation,{...session,clientReferenceId:'other'},ledger)).toBe('needs-review');
+    expect(reviewDeletionCheckout(reservation,session,null)).toBe('needs-review');
+  });
+  it('recognizes an expired unpaid session only without a ledger entry',()=>{
+    const expired={...session,status:'expired' as const,paymentStatus:'unpaid' as const};
+    expect(reviewDeletionCheckout(reservation,expired,null)).toBe('reconciled');
+    expect(reviewDeletionCheckout(reservation,expired,ledger)).toBe('needs-review');
+  });
+  it('leaves open, pending, wrong-project and incomplete sessions for review',()=>{
+    expect(reviewDeletionCheckout(reservation,{...session,status:'open'},ledger)).toBe('needs-review');
+    expect(reviewDeletionCheckout(reservation,{...session,paymentStatus:'unpaid'},null)).toBe('needs-review');
+    expect(reviewDeletionCheckout(reservation,{...session,live:false},ledger)).toBe('needs-review');
+    expect(reviewDeletionCheckout({...reservation,sessionId:null},null,null)).toBe('needs-review');
+  });
+});

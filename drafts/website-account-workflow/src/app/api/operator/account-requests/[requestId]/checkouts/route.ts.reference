@@ -1,0 +1,49 @@
+import Stripe from 'stripe';
+import {NextResponse} from 'next/server';
+import {readerAuth} from '@/lib/reader-auth';
+import {commerceAdmin} from '@/lib/commerce/server';
+import {configuredCommerceEnvironment} from '@/lib/commerce/environment';
+import {reviewDeletionCheckout} from '@/lib/commerce/deletion-checkout-review';
+
+export const runtime='nodejs';
+export const dynamic='force-dynamic';
+const reply=(body:unknown,status:number)=>NextResponse.json(body,{status,headers:{'Cache-Control':'private, no-store','Vary':'Cookie'}});
+
+/** Read-only payment review. It never releases, expires or alters a checkout. */
+export async function GET(_request:Request,{params}:{params:Promise<{requestId:string}>}) {
+  const operator=process.env.ACCOUNT_REQUESTS_OPERATOR_USER_ID;
+  const project=process.env.ACCOUNT_REQUESTS_PROJECT_URL;
+  const secret=process.env.STRIPE_SECRET_KEY;
+  const environment=configuredCommerceEnvironment({databaseUrl:process.env.NEXT_PUBLIC_SUPABASE_URL,stripeSecretKey:secret,vercelEnvironment:process.env.VERCEL_ENV,liveEnabled:process.env.CHAPTER_LIVE_READER_ENABLED});
+  if(process.env.ACCOUNT_MANUAL_REQUESTS_ENABLED!=='true' || !operator || !project || project!==process.env.NEXT_PUBLIC_SUPABASE_URL || !secret || !environment) return reply({message:'Unavailable.'},503);
+  const {requestId}=await params;
+  if(!/^[1-9]\d{0,14}$/.test(requestId)) return reply({message:'Not found.'},404);
+  try {
+    const {data,error}=await (await readerAuth(true)).auth.getUser();
+    if(error || data.user?.id!==operator) return reply({message:'Not found.'},404);
+    const db=commerceAdmin();
+    const found=await db.from('manual_account_requests').select('pending_subject_id,state').eq('request_id',requestId).maybeSingle();
+    if(found.error || !found.data || found.data.state!=='queued' || !found.data.pending_subject_id) return reply({message:'Not found.'},404);
+    const userId=found.data.pending_subject_id as string;
+    const reservations=await db.from('chapter_checkout_reservations').select('chapter_id,reservation_id,stripe_session_id').eq('user_id',userId).limit(101);
+    if(reservations.error || !reservations.data) return reply({message:'Unavailable.'},503);
+    const stripe=new Stripe(secret);
+    const entries=await Promise.all(reservations.data.slice(0,100).map(async row=>{
+      const id=row.stripe_session_id as string|null;
+      if(!id) return {chapter:row.chapter_id,reservationId:row.reservation_id,result:'needs-review'};
+      try {
+        const session=await stripe.checkout.sessions.retrieve(id);
+        const purchase=await db.from('chapter_purchases').select('checkout_session_id,user_id,chapter_id,environment,payment_intent_id,status').eq('checkout_session_id',id).maybeSingle();
+        if(purchase.error) throw purchase.error;
+        const p=purchase.data;
+        const result=reviewDeletionCheckout({userId,chapterId:row.chapter_id,reservationId:row.reservation_id,sessionId:id,environment},{
+          id:session.id,live:session.livemode,status:session.status,paymentStatus:session.payment_status,
+          readerId:session.metadata?.reader_id??null,clientReferenceId:session.client_reference_id,chapterId:session.metadata?.chapter_id??null,reservationId:session.metadata?.reservation_id??null,
+          paymentIntentId:typeof session.payment_intent==='string'?session.payment_intent:session.payment_intent?.id??null,
+        },p?{sessionId:p.checkout_session_id,userId:p.user_id,chapterId:p.chapter_id,environment:p.environment,paymentIntentId:p.payment_intent_id,status:p.status}:null);
+        return {chapter:row.chapter_id,reservationId:row.reservation_id,result};
+      } catch {return {chapter:row.chapter_id,reservationId:row.reservation_id,result:'needs-review'};}
+    }));
+    return reply({entries,more:reservations.data.length>100,note:'Read-only preliminary review. Reconcile Stripe and payment events before deleting an account.'},200);
+  } catch {return reply({message:'Unavailable.'},503);}
+}

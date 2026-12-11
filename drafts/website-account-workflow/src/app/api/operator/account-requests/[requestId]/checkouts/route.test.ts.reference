@@ -1,0 +1,40 @@
+import {afterEach,describe,expect,it,vi} from 'vitest';
+const {getUser,admin,retrieve}=vi.hoisted(()=>({getUser:vi.fn(),admin:vi.fn(),retrieve:vi.fn()}));
+vi.mock('@/lib/reader-auth',()=>({readerAuth:async()=>({auth:{getUser}})}));
+vi.mock('@/lib/commerce/server',()=>({commerceAdmin:admin}));
+vi.mock('stripe',()=>({default:class {checkout={sessions:{retrieve}};}}));
+import {GET} from './route';
+const request=new Request('https://flamesigil.online/api/operator/account-requests/1/checkouts');
+const params=(requestId:string)=>({params:Promise.resolve({requestId})});
+function enable() {
+  vi.stubEnv('ACCOUNT_MANUAL_REQUESTS_ENABLED','true');vi.stubEnv('ACCOUNT_REQUESTS_OPERATOR_USER_ID','owner');
+  vi.stubEnv('ACCOUNT_REQUESTS_PROJECT_URL','https://kjeldkesryyxbllkxiix.supabase.co');
+  vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL','https://kjeldkesryyxbllkxiix.supabase.co');
+  vi.stubEnv('STRIPE_SECRET_KEY','sk_live_testonly');vi.stubEnv('VERCEL_ENV','production');vi.stubEnv('CHAPTER_LIVE_READER_ENABLED','true');
+}
+afterEach(()=>{vi.unstubAllEnvs();vi.clearAllMocks();});
+describe('private checkout review',()=>{
+  it('fails closed when disabled or when the signed-in user is not the operator',async()=>{
+    vi.stubEnv('ACCOUNT_MANUAL_REQUESTS_ENABLED','');expect((await GET(request,params('1'))).status).toBe(503);
+    enable();getUser.mockResolvedValue({data:{user:{id:'other'}},error:null});
+    expect((await GET(request,params('1'))).status).toBe(404);expect(admin).not.toHaveBeenCalled();
+  });
+  it('rejects invalid request IDs and mismatched projects before reading data',async()=>{
+    enable();expect((await GET(request,params('bad'))).status).toBe(404);
+    vi.stubEnv('ACCOUNT_REQUESTS_PROJECT_URL','https://different.supabase.co');
+    expect((await GET(request,params('1'))).status).toBe(503);expect(admin).not.toHaveBeenCalled();
+  });
+  it('reviews a matching paid checkout without making payment changes',async()=>{
+    enable();getUser.mockResolvedValue({data:{user:{id:'owner'}},error:null});
+    const results:Record<string,unknown>={
+      manual_account_requests:{data:{pending_subject_id:'reader',state:'queued'},error:null},
+      chapter_checkout_reservations:{data:[{chapter_id:'chapter',reservation_id:'reservation',stripe_session_id:'session'}],error:null},
+      chapter_purchases:{data:{checkout_session_id:'session',user_id:'reader',chapter_id:'chapter',environment:'live',payment_intent_id:'intent',status:'paid'},error:null},
+    };
+    admin.mockReturnValue({from:(table:string)=>{const query={select:()=>query,eq:()=>query,maybeSingle:async()=>results[table],limit:async()=>results[table]};return query;}});
+    retrieve.mockResolvedValue({id:'session',livemode:true,status:'complete',payment_status:'paid',payment_intent:'intent',client_reference_id:'reader',metadata:{reader_id:'reader',chapter_id:'chapter',reservation_id:'reservation'}});
+    const response=await GET(request,params('1'));
+    expect(response.status).toBe(200);expect((await response.json()).entries).toEqual([{chapter:'chapter',reservationId:'reservation',result:'reconciled'}]);
+    expect(retrieve).toHaveBeenCalledExactlyOnceWith('session');
+  });
+});

@@ -1,0 +1,24 @@
+import {describe, expect, it} from 'vitest';
+import {createRecoveryCode, recoveryCodeDigest} from './recovery-code';
+
+describe('purchase recovery codes', () => {
+  it('generates distinct 256-bit URL-safe secrets', () => {
+    const first=createRecoveryCode();
+    const second=createRecoveryCode();
+    expect(first).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(Buffer.from(first,'base64url')).toHaveLength(32);
+    expect(second).not.toBe(first);
+  });
+
+  it('derives a stable digest without retaining the code', () => {
+    const code=createRecoveryCode();
+    expect(recoveryCodeDigest(code)).toMatch(/^[a-f0-9]{64}$/);
+    expect(recoveryCodeDigest(code)).toBe(recoveryCodeDigest(code));
+    expect(recoveryCodeDigest(createRecoveryCode())).not.toBe(recoveryCodeDigest(code));
+  });
+
+  it('rejects invalid codes rather than normalizing them', () => {
+    expect(() => recoveryCodeDigest('short')).toThrow('Invalid recovery code');
+    expect(() => recoveryCodeDigest(`${createRecoveryCode()} `)).toThrow('Invalid recovery code');
+  });
+});

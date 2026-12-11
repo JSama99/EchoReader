@@ -1,0 +1,32 @@
+type Kind='operator-deletion'|'operator-restoration'|'reader-deletion-complete'|'reader-restoration-complete'|'operator-due-7'|'operator-due-2'|'operator-overdue';
+type Job={requestId:number;kind:Kind};
+type Dependencies={
+  claim:()=>Promise<Job|null>;
+  details:(job:Job)=>Promise<{completionEmail:string|null;restorationEmail:string|null}>;
+  operatorEmail:string;
+  send:(message:{to:string;subject:string;text:string},idempotencyKey:string)=>Promise<string>;
+  finish:(job:Job,accepted:boolean,providerId:string|null)=>Promise<void>;
+};
+
+/** A failed or ambiguous send goes to manual review, never an automatic retry. */
+export async function processOneManualNotice(deps:Dependencies):Promise<'empty'|'accepted'|'needs-review'> {
+  const job=await deps.claim();
+  if(!job) return 'empty';
+  let providerId:string;
+  try {
+    const details=await deps.details(job);
+    const reader=job.kind==='reader-deletion-complete',restored=job.kind==='reader-restoration-complete';
+    const to=reader?details.completionEmail:restored?details.restorationEmail:deps.operatorEmail;
+    if(!to || /[\r\n]/.test(to)) throw new Error('Invalid recipient');
+    providerId=await deps.send({to,subject:reader?'Your account deletion is complete':restored?'Your purchase restoration is complete':job.kind==='operator-overdue'?'Account deletion request is overdue':job.kind==='operator-due-2'?'Account deletion request is due within 2 days':job.kind==='operator-due-7'?'Account deletion request is due within 7 days':'A reader account request needs attention',
+      text:reader?'Your account deletion has been completed. Keep your recovery code to request restoration of eligible purchases.':restored?'Your eligible purchases have been restored to your reader account.':`A reader account request needs attention. Open the private operator queue. Request ${job.requestId}.`,
+    },`account-request-${job.requestId}-${job.kind}`);
+    if(!providerId || providerId.length>200) throw new Error('Missing provider message ID');
+  } catch {
+    await deps.finish(job,false,null);
+    return 'needs-review';
+  }
+  // Provider acceptance is not delivery; do not clear the completion email here.
+  await deps.finish(job,true,providerId);
+  return 'accepted';
+}

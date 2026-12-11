@@ -1,0 +1,15 @@
+{
+  "warning": "PRIVATE DRAFT ONLY — do not deploy until the operator workflow, notification delivery, privacy notice, test environment and owner approval are complete.",
+  "proposed_vercel_config": {
+    "$schema": "https://openapi.vercel.sh/vercel.json",
+    "framework": "nextjs",
+    "git": {"deploymentEnabled": false},
+    "crons": [{"path": "/api/operator/account-notices", "schedule": "0 13 * * *"}]
+  },
+  "required_configuration": [
+    "Set a strong CRON_SECRET for scheduled requests and a separate ACCOUNT_REQUESTS_WORKER_SECRET for manual worker calls.",
+    "Configure ACCOUNT_REQUESTS_PROJECT_URL, ACCOUNT_REQUESTS_ORIGIN and the owner account ID to match the deployment.",
+    "Configure a dedicated verified Resend sender, operator email, API key and signature secret; validate webhook sender formatting privately.",
+    "Keep ACCOUNT_MANUAL_REQUESTS_ENABLED and ACCOUNT_NOTICE_WEBHOOK_ENABLED off until the entire workflow and delivery have been validated."
+  ]
+}

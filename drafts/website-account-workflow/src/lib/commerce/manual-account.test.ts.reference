@@ -1,0 +1,28 @@
+import {describe,expect,it,vi} from 'vitest';
+import {handleAccountRequest} from './manual-account';
+
+function setup() {
+  return {authenticate:vi.fn(async()=> 'reader'),rateLimit:vi.fn(async()=>true),
+    issue:vi.fn(async(_user:string,_digest:string)=>{}),queue:vi.fn(async(_user:string,_digest:string)=>{}),restore:vi.fn(async(_user:string,_digest:string)=>{})};
+}
+describe('manual account requests',()=>{
+  it('stores a digest and confirms with the same digest',async()=>{
+    const deps=setup();
+    const result=await handleAccountRequest({token:'token',action:'issue'},deps);
+    expect(result.status).toBe('save-code');
+    if(result.status!=='save-code') throw Error('Missing code');
+    expect(deps.issue.mock.calls[0][1]).not.toBe(result.code);
+    await handleAccountRequest({token:'token',action:'queue',code:result.code},deps);
+    expect(deps.queue.mock.calls[0][1]).toBe(deps.issue.mock.calls[0][1]);
+  });
+  it('does not process requests if the rate limit fails',async()=>{
+    const deps=setup();deps.rateLimit.mockResolvedValue(false);
+    await expect(handleAccountRequest({token:'token',action:'issue'},deps)).rejects.toThrow();
+    expect(deps.issue).not.toHaveBeenCalled();
+  });
+  it('uses the authenticated account rather than a caller-selected identity',async()=>{
+    const deps=setup();
+    await handleAccountRequest({token:'token',action:'restore',code:'A'.repeat(43)},deps);
+    expect(deps.restore.mock.calls[0][0]).toBe('reader');
+  });
+});

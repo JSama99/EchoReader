@@ -1,0 +1,33 @@
+import {afterEach,describe,expect,it,vi} from 'vitest';
+import {renderToStaticMarkup} from 'react-dom/server';
+const {getUser,admin}=vi.hoisted(()=>({getUser:vi.fn(),admin:vi.fn()}));
+vi.mock('next/navigation',()=>({notFound:()=>{throw new Error('NOT_FOUND');}}));
+vi.mock('@/lib/reader-auth',()=>({readerAuth:async()=>({auth:{getUser}})}));
+vi.mock('@/lib/commerce/server',()=>({commerceAdmin:admin}));
+import Queue from './page';
+const args={searchParams:Promise.resolve({})};
+
+function enable() {
+  vi.stubEnv('ACCOUNT_MANUAL_REQUESTS_ENABLED','true');
+  vi.stubEnv('ACCOUNT_REQUESTS_OPERATOR_USER_ID','owner');
+  vi.stubEnv('ACCOUNT_REQUESTS_PROJECT_URL','https://example.supabase.co');
+  vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL','https://example.supabase.co');
+}
+afterEach(()=>{vi.unstubAllEnvs();vi.clearAllMocks();});
+describe('private account queue',()=>{
+  it('does not query data when disabled or the reader is not the owner',async()=>{
+    vi.stubEnv('ACCOUNT_MANUAL_REQUESTS_ENABLED','');
+    await expect(Queue(args)).rejects.toThrow('NOT_FOUND');
+    enable();getUser.mockResolvedValue({data:{user:{id:'other'}},error:null});
+    await expect(Queue(args)).rejects.toThrow('NOT_FOUND');
+    expect(admin).not.toHaveBeenCalled();
+  });
+  it('renders the queue only to the configured verified operator',async()=>{
+    enable();getUser.mockResolvedValue({data:{user:{id:'owner'}},error:null});
+    const limit=vi.fn(async()=>({data:[{request_id:1,state:'queued',queued_at:'today',completion_email:'reader@example.invalid',restoration_requested_at:null}],error:null}));
+    const query={select:()=>query,or:()=>query,in:()=>query,order:()=>query,limit};
+    admin.mockReturnValue({from:()=>query});
+    const html=renderToStaticMarkup(await Queue(args));
+    expect(html).toContain('Request 1');expect(html).toContain('reader@example.invalid');
+  });
+});

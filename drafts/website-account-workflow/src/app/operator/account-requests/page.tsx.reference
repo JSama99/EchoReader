@@ -1,0 +1,64 @@
+import {notFound} from 'next/navigation';
+import {readerAuth} from '@/lib/reader-auth';
+import {commerceAdmin} from '@/lib/commerce/server';
+import type {Metadata} from 'next';
+
+export const dynamic='force-dynamic';
+export const revalidate=0;
+export const metadata:Metadata={robots:{index:false,follow:false}};
+
+/** Read-only draft. No operator actions are available until the workflow is ready. */
+export default async function AccountRequestQueue({searchParams}:{searchParams:Promise<{status?:string}>}) {
+  const {status}=await searchParams;
+  const ownerId=process.env.ACCOUNT_REQUESTS_OPERATOR_USER_ID;
+  if(process.env.ACCOUNT_MANUAL_REQUESTS_ENABLED!=='true' || !ownerId || !process.env.ACCOUNT_REQUESTS_PROJECT_URL || process.env.ACCOUNT_REQUESTS_PROJECT_URL!==process.env.NEXT_PUBLIC_SUPABASE_URL) notFound();
+  const reader=await readerAuth(true);
+  const {data,error}=await reader.auth.getUser();
+  if(error || !data.user || data.user.id!==ownerId) notFound();
+  const {data:requests,error:queryError}=await commerceAdmin().from('manual_account_requests')
+    .select('request_id,state,queued_at,completed_at,completion_email,pending_subject_id,secured_purchase_count,restoration_user_id,restoration_requested_at')
+    .or('state.eq.queued,and(restoration_requested_at.not.is.null,restoration_completed_at.is.null)')
+    .order('request_id',{ascending:true}).limit(101);
+  const {data:notices,error:noticeError}=await commerceAdmin().from('manual_notification_outbox')
+    .select('request_id,kind,state,created_at,claimed_at,delivered_at,delivery_issue_at').or('state.in.(pending,sending,needs-review),and(state.eq.accepted,delivered_at.is.null),delivery_issue_at.not.is.null')
+    .order('created_at',{ascending:true}).limit(101);
+  return <main style={{maxWidth:'64rem',margin:'4rem auto',padding:'0 1.5rem'}}>
+    <h1>Account requests</h1>
+    <p>Private operator view. Deletion requests must be completed within 30 days.</p>
+    {status==='processed' && <p role="status">The selected processing step completed. Check notification status below.</p>}
+    {status==='unavailable' && <p role="status">The step was not confirmed. Review the request and checkout records before retrying.</p>}
+    {queryError ? <p role="status">Requests are temporarily unavailable.</p> : !requests?.length ? <p>No pending requests.</p> :
+      <ul>{requests.slice(0,100).map(row=><li key={row.request_id}>
+        <p>Request {row.request_id}: {row.state}. {row.queued_at ? `Requested ${row.queued_at}.` : ''}</p>
+        {row.state==='queued' && row.queued_at && Number.isFinite(Date.parse(row.queued_at)) && <p>Complete by {new Date(Date.parse(row.queued_at)+30*24*60*60*1000).toISOString()}.</p>}
+        {row.pending_subject_id && <p>Account to review: {row.pending_subject_id}</p>}
+        {row.state==='queued' && typeof row.secured_purchase_count==='number' && <p role="status">Purchases are secured, but deletion is not complete. Review or retry this request.</p>}
+        {row.state==='queued' && <p><a href={`/operator/account-requests/${row.request_id}`}>Review checkout records</a></p>}
+        {row.completion_email && <p>Completion notice: {row.completion_email}</p>}
+        {row.restoration_requested_at && <p>Restoration requested {row.restoration_requested_at}.</p>}
+        {row.restoration_user_id && <p>Restore to account: {row.restoration_user_id}</p>}
+        {row.restoration_requested_at && !row.restoration_user_id && <p role="status">The restoration account no longer exists. Manual review is required.</p>}
+        {row.state==='queued' && <form action={`/api/operator/account-requests/${row.request_id}/process`} method="post">
+          <input type="hidden" name="action" value="reconcile" />
+          <label><input type="checkbox" name="confirm" value="yes" required /> I reviewed this account&apos;s checkout records and understand only verified final checkouts can be cleared.</label>{' '}
+          <button type="submit">Reconcile checkout records</button>
+        </form>}
+        {row.state==='queued' && <form action={`/api/operator/account-requests/${row.request_id}/process`} method="post">
+          <input type="hidden" name="action" value="delete" />
+          <label><input type="checkbox" name="confirm" value="yes" required /> I reviewed this account and reconciled all Stripe activity. I understand deletion cannot be undone.</label>{' '}
+          <button type="submit">Secure purchases and delete account</button>
+        </form>}
+        {row.state==='completed' && row.restoration_user_id && <form action={`/api/operator/account-requests/${row.request_id}/process`} method="post">
+          <input type="hidden" name="action" value="restore" />
+          <label><input type="checkbox" name="confirm" value="yes" required /> I reviewed this restoration request.</label>{' '}
+          <button type="submit">Restore purchases</button>
+        </form>}
+      </li>)}</ul>}
+    {!!requests && requests.length>100 && <p role="status">More than 100 requests are waiting. This view shows the oldest 100.</p>}
+    <h2>Notifications needing attention</h2>
+    {noticeError ? <p role="status">Notification status is unavailable.</p> : !notices?.length ? <p>No notifications are waiting.</p> :
+      <ul>{notices.slice(0,100).map(row=><li key={`${row.request_id}-${row.kind}`}>Request {row.request_id}: {row.kind} — {row.delivery_issue_at?'delivery issue; review required':row.state==='accepted'?'accepted by provider; delivery not confirmed':row.state} since {row.claimed_at||row.created_at}.</li>)}</ul>}
+    {!!notices && notices.length>100 && <p role="status">More than 100 notifications are waiting. This view shows the oldest 100.</p>}
+    <p>Review each request and reconcile any payments before taking action. This view does not delete accounts or restore purchases.</p>
+  </main>;
+}

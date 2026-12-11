@@ -1,0 +1,30 @@
+import {describe,expect,it,vi} from 'vitest';
+import {processManualDeletion} from './manual-operator';
+
+function fixture(){
+  const current={state:'queued',originalUserId:'user' as string|null,pendingSubjectId:'user' as string|null,securedPurchaseCount:null as number|null};
+  return {current,load:vi.fn(async()=>({...current})),hasUnresolvedCheckouts:vi.fn(async()=>false),
+    securePurchases:vi.fn(async()=>{current.securedPurchaseCount=1;}),rollbackIfAccountExists:vi.fn(async()=>true),deleteAccount:vi.fn(async(_user:string)=>{current.originalUserId=null;}),finalize:vi.fn(async()=>{})};
+}
+describe('manual account deletion',()=>{
+  it('preserves purchases before deleting the account and finalizes last',async()=>{
+    const d=fixture();await processManualDeletion(d);
+    expect(d.securePurchases.mock.invocationCallOrder[0]).toBeLessThan(d.deleteAccount.mock.invocationCallOrder[0]);
+    expect(d.deleteAccount.mock.invocationCallOrder[0]).toBeLessThan(d.finalize.mock.invocationCallOrder[0]);
+  });
+  it('never deletes while checkout is unresolved or escrow failed',async()=>{
+    const d=fixture();d.hasUnresolvedCheckouts.mockResolvedValue(true);
+    await expect(processManualDeletion(d)).rejects.toThrow('Checkout review required');expect(d.deleteAccount).not.toHaveBeenCalled();
+    d.hasUnresolvedCheckouts.mockResolvedValue(false);d.securePurchases.mockRejectedValue(new Error('failed'));
+    await expect(processManualDeletion(d)).rejects.toThrow();expect(d.deleteAccount).not.toHaveBeenCalled();
+  });
+  it('does not finalize if the authentication provider reports failure',async()=>{
+    const d=fixture();d.deleteAccount.mockRejectedValue(new Error('failed'));
+    await expect(processManualDeletion(d)).rejects.toThrow();expect(d.finalize).not.toHaveBeenCalled();
+    expect(d.rollbackIfAccountExists).toHaveBeenCalled();
+  });
+  it('can resume after deletion if purchases were secured',async()=>{
+    const d=fixture();d.current.originalUserId=null;d.current.securedPurchaseCount=1;
+    await processManualDeletion(d);expect(d.deleteAccount).not.toHaveBeenCalled();expect(d.finalize).toHaveBeenCalled();
+  });
+});

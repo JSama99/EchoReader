@@ -1,0 +1,15 @@
+type Reservation={userId:string;chapterId:string;reservationId:string;sessionId:string|null;environment:'test'|'live'};
+type Session={id:string;live:boolean;status:string|null;paymentStatus:string;readerId:string|null;clientReferenceId:string|null;chapterId:string|null;reservationId:string|null;paymentIntentId:string|null};
+type Ledger={sessionId:string;userId:string|null;chapterId:string;environment:'test'|'live';paymentIntentId:string;status:'paid'|'refunded'|'disputed'};
+
+/** Conservative review only: never expires, charges, deletes or modifies anything. */
+export function reviewDeletionCheckout(reservation:Reservation,session:Session|null,ledger:Ledger|null):'reconciled'|'needs-review' {
+  if(!reservation.sessionId || !session || session.id!==reservation.sessionId || session.live!==(reservation.environment==='live') ||
+    session.readerId!==reservation.userId || session.clientReferenceId!==reservation.userId || session.chapterId!==reservation.chapterId || session.reservationId!==reservation.reservationId) return 'needs-review';
+  if(session.status==='expired' && session.paymentStatus==='unpaid' && !ledger) return 'reconciled';
+  if(session.status!=='complete' || session.paymentStatus!=='paid' || !session.paymentIntentId || !ledger) return 'needs-review';
+  if(ledger.sessionId!==session.id || ledger.userId!==reservation.userId || ledger.chapterId!==reservation.chapterId ||
+    ledger.environment!==reservation.environment || ledger.paymentIntentId!==session.paymentIntentId) return 'needs-review';
+  if(ledger.status==='disputed') return 'needs-review';
+  return 'reconciled';
+}

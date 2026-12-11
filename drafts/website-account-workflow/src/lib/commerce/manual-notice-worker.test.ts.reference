@@ -1,0 +1,28 @@
+import {describe,expect,it,vi} from 'vitest';
+import {processOneManualNotice} from './manual-notice-worker';
+
+describe('manual request notices',()=>{
+  it('uses the verified reader address and stable idempotency key',async()=>{
+    const job={requestId:7,kind:'reader-deletion-complete' as const};
+    const deps={claim:vi.fn(async()=>job),details:vi.fn(async()=>({completionEmail:'reader@example.invalid',restorationEmail:null})),operatorEmail:'owner@example.invalid',
+      send:vi.fn(async(_message:{to:string;subject:string;text:string},_key:string)=> 'provider-id'),finish:vi.fn(async(_job:{requestId:number;kind:string},_accepted:boolean,_providerId:string|null)=>{})};
+    expect(await processOneManualNotice(deps)).toBe('accepted');
+    expect(deps.send.mock.calls[0][0].to).toBe('reader@example.invalid');
+    expect(deps.send.mock.calls[0][1]).toBe('account-request-7-reader-deletion-complete');
+    expect(deps.finish).toHaveBeenCalledWith(job,true,'provider-id');
+  });
+  it('sends ambiguous failures to review and does not mark them delivered',async()=>{
+    const job={requestId:1,kind:'operator-deletion' as const};
+    const deps={claim:vi.fn(async()=>job),details:vi.fn(async()=>({completionEmail:null,restorationEmail:null})),operatorEmail:'owner@example.invalid',
+      send:vi.fn(async()=>{throw Error('timeout');}),finish:vi.fn(async(_job:{requestId:number;kind:string},_accepted:boolean,_providerId:string|null)=>{})};
+    expect(await processOneManualNotice(deps)).toBe('needs-review');
+    expect(deps.finish).toHaveBeenCalledWith(job,false,null);
+  });
+  it('makes overdue reminders clear to the operator',async()=>{
+    const job={requestId:4,kind:'operator-overdue' as const};
+    const deps={claim:vi.fn(async()=>job),details:vi.fn(async()=>({completionEmail:null,restorationEmail:null})),operatorEmail:'owner@example.invalid',
+      send:vi.fn(async(_message:{to:string;subject:string;text:string},_key:string)=> 'id'),finish:vi.fn(async(_job:{requestId:number;kind:string},_accepted:boolean,_providerId:string|null)=>{})};
+    await processOneManualNotice(deps);
+    expect(deps.send.mock.calls[0][0].subject).toContain('overdue');
+  });
+});

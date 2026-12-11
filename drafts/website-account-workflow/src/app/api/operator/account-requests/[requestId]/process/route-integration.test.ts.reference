@@ -1,0 +1,28 @@
+import {afterEach,describe,expect,it,vi} from 'vitest';
+const {getUser,admin}=vi.hoisted(()=>({getUser:vi.fn(),admin:vi.fn()}));
+vi.mock('@/lib/reader-auth',()=>({readerAuth:async()=>({auth:{getUser}})}));
+vi.mock('@/lib/commerce/server',()=>({commerceAdmin:admin}));
+import {POST} from './route';
+const site='https://flamesigil.online',params={params:Promise.resolve({requestId:'1'})};
+const request=()=>new Request(`${site}/api/operator/account-requests/1/process`,{method:'POST',headers:{Origin:site,'Content-Type':'application/x-www-form-urlencoded'},body:'action=delete&confirm=yes'});
+function enable(){vi.stubEnv('ACCOUNT_MANUAL_REQUESTS_ENABLED','true');vi.stubEnv('ACCOUNT_REQUESTS_ORIGIN',site);vi.stubEnv('ACCOUNT_REQUESTS_OPERATOR_USER_ID','owner');vi.stubEnv('ACCOUNT_REQUESTS_PROJECT_URL','https://example.supabase.co');vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL','https://example.supabase.co');getUser.mockResolvedValue({data:{user:{id:'owner'}},error:null});}
+afterEach(()=>{vi.unstubAllEnvs();vi.clearAllMocks();});
+describe('operator deletion safety',()=>{
+  it('does not delete an account while checkout reservations remain',async()=>{
+    enable();const deletion=vi.fn();const rpc=vi.fn();
+    const row={state:'queued',original_user_id:'reader',pending_subject_id:'reader',secured_purchase_count:null};
+    admin.mockReturnValue({rpc,auth:{admin:{deleteUser:deletion}},from:(table:string)=>{const q={select:()=>q,eq:()=>q,maybeSingle:async()=>({data:row,error:null}),limit:async()=>({data:table==='chapter_checkout_reservations'?[{reservation_id:'pending'}]:[],error:null})};return q;}});
+    const response=await POST(request(),params);
+    expect(response.headers.get('location')).toContain('status=unavailable');expect(deletion).not.toHaveBeenCalled();expect(rpc).not.toHaveBeenCalled();
+  });
+  it('secures purchases before deletion and finalizes only after success',async()=>{
+    enable();const row={state:'queued',original_user_id:'reader' as string|null,pending_subject_id:'reader',secured_purchase_count:null as number|null};
+    const calls:string[]=[];
+    const rpc=vi.fn(async(name:string)=>{calls.push(name);if(name==='manual_secure_request_purchases')row.secured_purchase_count=1;return {error:null};});
+    const deletion=vi.fn(async()=>{calls.push('deleteUser');row.original_user_id=null;return {error:null};});
+    admin.mockReturnValue({rpc,auth:{admin:{deleteUser:deletion}},from:()=>{const q={select:()=>q,eq:()=>q,maybeSingle:async()=>({data:{...row},error:null}),limit:async()=>({data:[],error:null})};return q;}});
+    const response=await POST(request(),params);
+    expect(response.headers.get('location')).toContain('status=processed');
+    expect(calls).toEqual(['manual_secure_request_purchases','deleteUser','manual_finalize_deletion']);
+  });
+});

@@ -1,0 +1,46 @@
+import {afterEach,describe,expect,it,vi} from 'vitest';
+const {admin}=vi.hoisted(()=>({admin:vi.fn()}));
+vi.mock('@/lib/commerce/server',()=>({commerceAdmin:admin}));
+import {GET,POST} from './route';
+const request=(token:string)=>new Request('https://flamesigil.online/api/operator/account-notices',{method:'POST',headers:{Authorization:`Bearer ${token}`}});
+function enable() {
+  vi.stubEnv('ACCOUNT_MANUAL_REQUESTS_ENABLED','true');vi.stubEnv('ACCOUNT_REQUESTS_WORKER_SECRET','worker-secret');
+  vi.stubEnv('RESEND_API_KEY','test-key');vi.stubEnv('ACCOUNT_REQUESTS_FROM_EMAIL','sender@example.invalid');
+  vi.stubEnv('ACCOUNT_REQUESTS_OPERATOR_EMAIL','owner@example.invalid');vi.stubEnv('ACCOUNT_REQUESTS_PROJECT_URL','https://example.supabase.co');
+  vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL','https://example.supabase.co');
+}
+afterEach(()=>{vi.unstubAllEnvs();vi.restoreAllMocks();admin.mockReset();});
+describe('manual notice worker route',()=>{
+  it('is unavailable by default and rejects an incorrect secret',async()=>{
+    vi.stubEnv('ACCOUNT_MANUAL_REQUESTS_ENABLED','');expect((await POST(request('worker-secret'))).status).toBe(503);
+    enable();expect((await POST(request('wrong'))).status).toBe(401);expect(admin).not.toHaveBeenCalled();
+  });
+  it('marks provider acceptance without treating it as delivery',async()=>{
+    enable();
+    let claimed=false;
+    const rpc=vi.fn(async(name:string)=>name==='manual_claim_notice'?{data:claimed?[]:(claimed=true,[{request_id:1,kind:'operator-deletion'}]),error:null}:{data:null,error:null});
+    const query={select:()=>query,eq:()=>query,single:async()=>({data:{completion_email:null,restoration_completion_email:null},error:null})};
+    admin.mockReturnValue({rpc,from:()=>query});
+    const send=vi.spyOn(global,'fetch').mockResolvedValue({ok:true,json:async()=>({id:'provider-id'})} as Response);
+    expect((await POST(request('worker-secret'))).status).toBe(200);
+    expect(send).toHaveBeenCalledOnce();
+    expect(rpc).toHaveBeenCalledWith('manual_finish_notice',{p_request_id:1,p_kind:'operator-deletion',p_accepted:true,p_provider_id:'provider-id'});
+  });
+  it('puts a failed or uncertain send into review',async()=>{
+    enable();
+    let claimed=false;
+    const rpc=vi.fn(async(name:string)=>name==='manual_claim_notice'?{data:claimed?[]:(claimed=true,[{request_id:1,kind:'operator-deletion'}]),error:null}:{data:null,error:null});
+    const query={select:()=>query,eq:()=>query,single:async()=>({data:{completion_email:null,restoration_completion_email:null},error:null})};
+    admin.mockReturnValue({rpc,from:()=>query});vi.spyOn(global,'fetch').mockRejectedValue(new Error('timeout'));
+    expect((await POST(request('worker-secret'))).status).toBe(503);
+    expect(rpc).toHaveBeenCalledWith('manual_finish_notice',{p_request_id:1,p_kind:'operator-deletion',p_accepted:false,p_provider_id:null});
+  });
+  it('uses the cron secret only for scheduled GET requests',async()=>{
+    enable();vi.stubEnv('CRON_SECRET','cron-secret');
+    const rpc=vi.fn(async(name:string)=>({data:name==='manual_claim_notice'?[]:null,error:null}));admin.mockReturnValue({rpc});
+    const cron=(token:string)=>new Request('https://flamesigil.online/api/operator/account-notices',{method:'GET',headers:{Authorization:`Bearer ${token}`}});
+    expect((await GET(cron('wrong'))).status).toBe(401);
+    expect((await GET(cron('cron-secret'))).status).toBe(200);
+    expect(rpc).toHaveBeenCalledWith('manual_cleanup_requests');
+  });
+});
