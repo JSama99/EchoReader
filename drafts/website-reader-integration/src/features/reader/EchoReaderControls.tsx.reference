@@ -1,0 +1,60 @@
+'use client';
+import Image from 'next/image';
+import {useEffect,useState} from 'react';
+
+export type ReaderMode = 'scroll'|'pages'|'sigil';
+type Rect={x:number;y:number;w:number;h:number};
+type Transcript={label:string;paragraphs:string[]};
+type Props={mode:ReaderMode;onMode:(mode:ReaderMode)=>void;page:number;onPage:(page:number)=>void;count:number;panels:Rect[][];source:(page:number)=>string;size:(page:number)=>{width:number;height:number};transcripts:Transcript[][]};
+
+export function SigilImage({src,page,panel,count,dimensions,rect}:{src:string;page:number;panel:number;count:number;dimensions:{width:number;height:number};rect:Rect}){
+ const [status,setStatus]=useState<'loading'|'loaded'|'error'>('loading');
+ const [attempt,setAttempt]=useState(0);
+ return <div className="echo-sigil-stage" style={{aspectRatio:`${rect.w*dimensions.width} / ${rect.h*dimensions.height}`}}>
+  <Image key={attempt} src={src} alt={`Page ${page}, panel ${panel+1} of ${count}. Open the page text alternative below for the full description.`} width={dimensions.width} height={dimensions.height} sizes="100vw" onLoad={()=>setStatus('loaded')} onError={()=>setStatus('error')} style={{width:`${100/rect.w}%`,left:`${-100*rect.x/rect.w}%`,top:`${-100*rect.y/rect.h}%`,visibility:status==='loaded'?'visible':'hidden'}}/>
+  {status!=='loaded' && <div className="echo-sigil-image-status" role="status">{status==='loading'?<span>Loading panel…</span>:<><span>Couldn’t load this page. You can also use the text alternative below.</span><button type="button" onClick={()=>{setStatus('loading');setAttempt(value=>value+1)}}>Try again</button></>}</div>}
+ </div>;
+}
+
+/** Web reader controls inspired by EchoReader; position remains local to this site. */
+export default function EchoReaderControls({mode,onMode,page,onPage,count,panels,source,size,transcripts}:Props){
+ const [panel,setPanel]=useState(0);
+ const [fit,setFit]=useState<'width'|'page'>('width');
+ const [light,setLight]=useState(false);
+ useEffect(()=>{document.documentElement.dataset.readerFit=fit;document.documentElement.dataset.readerTheme=light?'light':'dark';return()=>{delete document.documentElement.dataset.readerFit;delete document.documentElement.dataset.readerTheme}},[fit,light]);
+ useEffect(()=>{
+  const wide=window.matchMedia('(min-width: 768px)');
+  function update(){if(wide.matches && mode==='sigil')onMode('pages')}
+  wide.addEventListener('change',update);update();
+  return()=>wide.removeEventListener('change',update);
+ },[mode,onMode]);
+ const selected=panels[page-1]?.[panel] ?? panels[page-1]?.[0];
+ const dimensions=size(page);
+ function changePage(next:number){if(next<1||next>count)return;setPanel(0);onPage(next)}
+ function step(delta:number){
+  const list=panels[page-1];const next=panel+delta;
+  if(next>=0 && next<list.length){setPanel(next);return}
+  if(delta>0 && page<count){onPage(page+1);setPanel(0)}
+  else if(delta<0 && page>1){onPage(page-1);setPanel(panels[page-2].length-1)}
+ }
+ function selectMode(next:ReaderMode){setPanel(0);onMode(next)}
+ return <section id="reading-controls" tabIndex={-1} className="echo-reader-controls" aria-label="Reading controls">
+  <div className="echo-reader-bar"><div><span className="echo-reader-eyebrow">ECHOREADER / WEB</span><strong>Choose how to read</strong></div>
+   <div className="echo-reader-modes" role="group" aria-label="Reading mode">{([['scroll','Scroll'],['pages','Pages'],['sigil','Sigil View']] as const).map(([value,label])=><button key={value} className={value==='sigil'?'echo-sigil-mode':undefined} type="button" aria-pressed={mode===value} onClick={()=>selectMode(value)}>{label}</button>)}</div>
+  </div>
+  <div className="echo-reader-settings"><label>Reading width <select value={fit} onChange={e=>setFit(e.target.value as 'width'|'page')}><option value="width">Wide</option><option value="page">Narrow</option></select></label>
+   <button type="button" aria-pressed={light} onClick={()=>setLight(!light)}>Light background {light?'on':'off'}</button>
+   <span>Saved on this device</span></div>
+  {mode==='pages' && <div className="echo-page-nav" aria-label="Page navigation"><button onClick={()=>changePage(page-1)} disabled={page===1}>Previous page</button><span aria-live="polite">Page {page} of {count}</span><button onClick={()=>changePage(page+1)} disabled={page===count}>Next page</button></div>}
+  {mode==='sigil' && selected && <div className="echo-sigil">
+   <p>Panel-by-panel view · use the buttons to move through the story.</p>
+   <SigilImage key={page} src={source(page)} page={page} panel={panel} count={panels[page-1].length} dimensions={dimensions} rect={selected}/>
+   <div className="echo-page-nav"><button onClick={()=>step(-1)} disabled={page===1&&panel===0}>Previous panel</button><span aria-live="polite">Page {page} of {count} · Panel {panel+1} of {panels[page-1].length}</span><button onClick={()=>step(1)} disabled={page===count&&panel===panels[page-1].length-1}>Next panel</button></div>
+   <p>The page text alternative may describe later panels on this page.</p><details className="page-transcript"><summary>READ TEXT ALTERNATIVE FOR PAGE {page}</summary><p className="transcript-note">Draft transcription and visual description; creator and screen-reader review are pending.</p>{transcripts[page-1].map((part,i)=><div key={i}><h3>{part.label}</h3>{part.paragraphs.map((text,j)=><p key={j}>{text}</p>)}</div>)}</details>
+  </div>}
+ </section>;
+}
+
+export function EchoReaderPageNavigation({page,count,onPage}:{page:number;count:number;onPage:(page:number)=>void}) {
+ return <nav className="echo-page-nav echo-page-nav-bottom" aria-label="Page navigation"><button onClick={()=>onPage(page-1)} disabled={page===1}>Previous page</button><span aria-live="polite">Page {page} of {count}</span><button onClick={()=>onPage(page+1)} disabled={page===count}>Next page</button></nav>;
+}

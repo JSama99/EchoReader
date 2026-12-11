@@ -1,0 +1,19 @@
+import {describe,it,expect} from 'vitest';
+import data from './echoreader-panels.json';
+
+describe('EchoReader panel registration',()=>{
+ it('keeps the available publication pages and all 106 rectangles in bounds',()=>{
+  expect(data.prologue).toHaveLength(6);expect(data.chapterOne).toHaveLength(14);
+  expect(data.prologue.flat()).toHaveLength(27);expect(data.chapterOne.flat()).toHaveLength(79);
+  for(const pages of Object.values(data)) for(const page of pages){
+   expect(page.length).toBeGreaterThan(0);
+   for(const {x,y,w,h} of page){expect(x).toBeGreaterThanOrEqual(0);expect(y).toBeGreaterThanOrEqual(0);expect(w).toBeGreaterThan(0);expect(h).toBeGreaterThan(0);expect(x+w).toBeLessThanOrEqual(1.000001);expect(y+h).toBeLessThanOrEqual(1.000001)}
+  }
+ });
+ it('presents the Chapter One ending as a single full page',()=>{
+  expect(data.chapterOne[13]).toEqual([{x:0,y:0,w:1,h:1}]);
+ });
+ it('presents Prologue page three as a single full page',()=>{
+  expect(data.prologue[2]).toEqual([{x:0,y:0,w:1,h:1}]);
+ });
+});

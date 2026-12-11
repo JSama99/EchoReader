@@ -1,0 +1,22 @@
+import {afterEach,describe,expect,it,vi} from 'vitest';
+import {GET} from './route';
+
+afterEach(()=>vi.unstubAllEnvs());
+const call=()=>GET(new Request('https://flamesigil.online/api/reader/chapters/chapter-two'),{params:Promise.resolve({chapter:'chapter-two'})});
+describe('paid reader configuration',()=>{
+  it('fails closed in production when live reading is disabled',async()=>{
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL','https://kjeldkesryyxbllkxiix.supabase.co');
+    vi.stubEnv('STRIPE_SECRET_KEY','sk_live_example');
+    vi.stubEnv('VERCEL_ENV','production');
+    vi.stubEnv('CHAPTER_LIVE_READER_ENABLED','');
+    vi.stubEnv('CHAPTER_TEST_READER_ENABLED','true');
+    expect((await call()).status).toBe(503);
+  });
+  it('does not let sandbox configuration reach the production database',async()=>{
+    vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL','https://kjeldkesryyxbllkxiix.supabase.co');
+    vi.stubEnv('STRIPE_SECRET_KEY','sk_test_example');
+    vi.stubEnv('VERCEL_ENV','production');
+    vi.stubEnv('CHAPTER_LIVE_READER_ENABLED','true');
+    expect((await call()).status).toBe(503);
+  });
+});

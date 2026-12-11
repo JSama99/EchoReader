@@ -1,0 +1,80 @@
+import {test,expect} from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+for(const [route,name] of [['/prologue','Prologue'],['/chapter-one','Chapter One']] as const){
+ test(`${name} supports pages, saved position and Sigil View`,async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  await page.goto(route);await expect(page.locator('.reader-page')).toHaveAttribute('data-ready','true');
+  await page.getByRole('button',{name:'Pages',exact:true}).click();
+  await expect(page.locator('#page-1')).toBeVisible();await expect(page.locator('#page-2')).toBeHidden();
+  await page.getByRole('button',{name:'Next page',exact:true}).first().click();
+  await expect(page.locator('#page-2')).toBeVisible();await expect(page.locator('#page-1')).toBeHidden();
+  await page.reload();await expect(page.getByRole('button',{name:'RESUME PAGE 2 →'})).toBeVisible();
+  await page.getByRole('button',{name:'RESUME PAGE 2 →'}).click();
+  await page.getByRole('button',{name:'Sigil View'}).click();
+  await expect(page.getByText(/Page 2 of .*Panel 1 of/)).toBeVisible();
+  await page.getByRole('button',{name:'Next panel'}).click();
+  await expect(page.getByText(/Page 2 of .*Panel 2 of/)).toBeVisible();
+  await page.locator('.echo-sigil').getByText('READ TEXT ALTERNATIVE FOR PAGE 2',{exact:true}).click();
+  await expect(page.locator('.echo-sigil .page-transcript')).toHaveAttribute('open','');
+  await page.getByRole('button',{name:'Scroll',exact:true}).click();
+  await expect(page.locator('#page-1')).toBeVisible();await expect(page.locator('#page-2')).toBeVisible();
+ });
+}
+test('reading controls support keyboard and reduced motion',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ await page.emulateMedia({reducedMotion:'reduce'});await page.goto('/chapter-one');
+ const button=page.getByRole('button',{name:'Sigil View'});await button.focus();await page.keyboard.press('Enter');
+ await expect(button).toHaveAttribute('aria-pressed','true');
+ await page.getByRole('button',{name:'Next panel'}).focus();await page.keyboard.press('Enter');
+ await expect(page.getByText(/Panel 2 of/)).toBeVisible();
+ expect((await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze()).violations).toEqual([]);
+});
+test('Sigil View reports an image failure and can retry',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ await page.route('**/_img/**',route=>route.abort());
+ await page.goto('/prologue');
+ await page.getByRole('button',{name:'Sigil View'}).click();
+ await expect(page.getByText('Couldn’t load this page. You can also use the text alternative below.')).toBeVisible();
+ await page.locator('.echo-sigil').getByText('READ TEXT ALTERNATIVE FOR PAGE 1',{exact:true}).click();
+ await expect(page.locator('.echo-sigil .page-transcript')).toHaveAttribute('open','');
+ await page.unroute('**/_img/**');
+ await page.getByRole('button',{name:'Try again'}).click();
+ await expect(page.locator('.echo-sigil-stage img')).toBeVisible();
+ await expect(page.locator('.echo-sigil-image-status')).toHaveCount(0);
+});
+test('Sigil View is phone-only and keeps the page when the viewport widens',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ await page.goto('/chapter-one');
+ await page.getByRole('button',{name:'Pages',exact:true}).click();
+ await page.getByRole('button',{name:'Next page',exact:true}).first().click();
+ await page.getByRole('button',{name:'Sigil View'}).click();
+ await expect(page.getByText(/Page 2 of .*Panel 1 of/)).toBeVisible();
+ await page.setViewportSize({width:900,height:844});
+ await expect(page.getByRole('button',{name:'Sigil View'})).toBeHidden();
+ await expect(page.getByRole('button',{name:'Pages',exact:true})).toHaveAttribute('aria-pressed','true');
+ await expect(page.locator('#page-2')).toBeVisible();
+ await page.setViewportSize({width:390,height:844});
+ await expect(page.getByRole('button',{name:'Sigil View'})).toBeVisible();
+});
+
+for(const [route,key] of [['/prologue','flame-sigil-prologue-page-v1'],['/chapter-one','flame-sigil-chapter-one-page-v1']] as const){
+ test(`${route} keeps keyboard focus when a saved position is chosen`,async({page})=>{
+  await page.addInitScript(({key})=>localStorage.setItem(key,'3'),{key});
+  await page.goto(route);
+  const resume=page.getByRole('button',{name:'RESUME PAGE 3 →'});
+  await resume.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#page-3')).toBeFocused();
+ });
+ test(`${route} moves focus to controls when starting over`,async({page})=>{
+  await page.addInitScript(({key})=>localStorage.setItem(key,'3'),{key});
+  await page.goto(route);
+  await page.getByRole('button',{name:'START HERE'}).click();
+  await expect(page.getByRole('region',{name:'Reading controls'})).toBeFocused();
+ });
+ test(`${route} light theme passes automated accessibility checks`,async({page})=>{
+  await page.goto(route);
+  await page.getByRole('button',{name:'Light background off'}).click();
+  expect((await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze()).violations).toEqual([]);
+ });
+}

@@ -1,0 +1,19 @@
+import {createServerClient} from '@supabase/ssr';
+import {cookies} from 'next/headers';
+
+/** Server-side reader session. The service-role key is never used here. */
+export async function readerAuth(readOnly = false) {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !key) throw new Error('Reader sign-in is not configured');
+  const jar = await cookies();
+  return createServerClient(url, key, {
+    cookies: {
+      getAll: () => jar.getAll(),
+      setAll: (values) => {
+        if (readOnly) return;
+        for (const {name, value, options} of values) jar.set(name, value, options);
+      },
+    },
+  });
+}

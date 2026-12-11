@@ -1,0 +1,11 @@
+import {describe,expect,it} from 'vitest';
+import {echoReaderDownloads,verifiedDownloadUrl} from './echoreader-downloads';
+describe('EchoReader store links',()=>{
+ it('keeps store links unavailable until official listings are supplied',()=>{
+  expect(echoReaderDownloads.every(store=>!verifiedDownloadUrl(store.url,store.allowedHost))).toBe(true);
+ });
+ it('accepts only HTTPS links on the exact expected store host',()=>{
+  expect(verifiedDownloadUrl('https://apps.apple.com/app/id123','apps.apple.com')).toBe('https://apps.apple.com/app/id123');
+  for(const url of ['http://apps.apple.com/app/id123','https://apps.apple.com.example.com/app','https://user@apps.apple.com/app',null]) expect(verifiedDownloadUrl(url,'apps.apple.com')).toBeUndefined();
+ });
+});

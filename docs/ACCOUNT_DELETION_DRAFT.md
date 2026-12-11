@@ -1,3 +1,5 @@
+> Historical early draft. Some implementation details below have since changed; see `MANUAL_WORKFLOW_DRAFT.md` for the current prototype and limitations. Nothing is operational yet.
+
 # Account deletion recovery draft
 
 This branch reconstructs account code from the earlier Codex chat and is not a release candidate. The original TestFlight checkout and exact lockfile were lost. Validate the entire reconstructed app and native build before distribution.

@@ -1,0 +1,7 @@
+# EchoReader-related website reference
+
+These are reference copies from the Flame Sigil production source saved on December 10, 2026. The website and EchoReader are separate applications. Files ending in `.reference` do not run or compile in EchoReader. They describe browser reading controls, panel geometry for the free Prologue and Chapter One, a local demonstration adapter, and guarded app-store link configuration. They are provided for context, not as a connected account, sync or purchase service.
+
+`docs/ECHOREADER_INTEGRATION.md` is a historical November 28, 2026 review; later TestFlight work established that at least one build uses email sign-in. Do not treat its statements about the app's account status as current. The files do not include comic page artwork, paid chapter files, customer data, credentials, or the synthetic simulator app. Website working-tree edits after the recorded production release are not included; compare them separately before any website change.
+
+The paid chapter endpoint and its access/environment helpers are also retained as reference for the app-to-website integration; they require the website's authentication and backend configuration and are not a portable service. The `local-unpublished/` files record website workspace changes that differed from the December 10 release when copied; their behavior and deployment status have not been independently verified here.

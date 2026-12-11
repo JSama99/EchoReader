@@ -1,0 +1,17 @@
+/** Explicit configuration boundary; each operation additionally requires its own switch. */
+export type CommerceEnvironment = 'test' | 'live';
+export type CommerceSettings = {
+  databaseUrl?: string;
+  stripeSecretKey?: string;
+  vercelEnvironment?: string;
+  liveEnabled?: string;
+};
+
+export function configuredCommerceEnvironment(settings: CommerceSettings): CommerceEnvironment | null {
+  let url: URL;
+  try { url=new URL(settings.databaseUrl ?? ''); } catch { return null; }
+  if(url.protocol!=='https:' || url.username || url.password || url.port || url.pathname!=='/' || url.search || url.hash) return null;
+  if(url.hostname==='ndivpiicrqjvrdhdahut.supabase.co' && settings.vercelEnvironment!=='production' && /^(sk|rk)_test_/.test(settings.stripeSecretKey??'')) return 'test';
+  if(url.hostname==='kjeldkesryyxbllkxiix.supabase.co' && settings.vercelEnvironment==='production' && settings.liveEnabled==='true' && /^(sk|rk)_live_/.test(settings.stripeSecretKey??'')) return 'live';
+  return null;
+}

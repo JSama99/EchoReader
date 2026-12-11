@@ -1,0 +1,25 @@
+import {describe,expect,it} from 'vitest';
+import {configuredCommerceEnvironment} from './environment';
+
+const live={databaseUrl:'https://kjeldkesryyxbllkxiix.supabase.co',stripeSecretKey:'sk_live_example',vercelEnvironment:'production',liveEnabled:'true'};
+const test={databaseUrl:'https://ndivpiicrqjvrdhdahut.supabase.co',stripeSecretKey:'sk_test_example',vercelEnvironment:'preview'};
+describe('commerce environment boundary',()=>{
+  it('recognizes the exact isolated test configuration',()=>{
+    expect(configuredCommerceEnvironment(test)).toBe('test');
+    expect(configuredCommerceEnvironment({...test,stripeSecretKey:'rk_test_example'})).toBe('test');
+    expect(configuredCommerceEnvironment({...test,stripeSecretKey:'rk_live_example'})).toBeNull();
+    expect(configuredCommerceEnvironment({...test,vercelEnvironment:'production'})).toBeNull();
+    expect(configuredCommerceEnvironment({...test,stripeSecretKey:'sk_live_example'})).toBeNull();
+  });
+  it('requires production, live key, production database and explicit opt-in together',()=>{
+    expect(configuredCommerceEnvironment(live)).toBe('live');
+    expect(configuredCommerceEnvironment({...live,stripeSecretKey:'rk_live_example'})).toBe('live');
+    expect(configuredCommerceEnvironment({...live,stripeSecretKey:'rk_test_example'})).toBeNull();
+    for(const change of [{liveEnabled:undefined},{vercelEnvironment:'preview'},{stripeSecretKey:'sk_test_example'},{databaseUrl:test.databaseUrl},{databaseUrl:'https://example.com'}])
+      expect(configuredCommerceEnvironment({...live,...change})).toBeNull();
+  });
+  it('rejects deceptive or malformed database URLs',()=>{
+    for(const databaseUrl of ['http://kjeldkesryyxbllkxiix.supabase.co','https://kjeldkesryyxbllkxiix.supabase.co.evil.example','https://user@kjeldkesryyxbllkxiix.supabase.co','https://kjeldkesryyxbllkxiix.supabase.co/path','not-a-url'])
+      expect(configuredCommerceEnvironment({...live,databaseUrl})).toBeNull();
+  });
+});

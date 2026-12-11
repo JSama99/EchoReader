@@ -1,0 +1,36 @@
+import {NextResponse} from 'next/server';
+import {readerAuth} from '@/lib/reader-auth';
+import {commerceAdmin} from '@/lib/commerce/server';
+import {canReadChapter} from '@/lib/commerce/access';
+import {configuredCommerceEnvironment} from '@/lib/commerce/environment';
+
+export const runtime='nodejs';
+export const dynamic='force-dynamic';
+const response=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{'Cache-Control':'private, no-store','Vary':'Cookie, Authorization'}});
+
+/** Website cookies and EchoReader bearer sessions share the same access check. */
+export async function GET(request:Request,{params}:{params:Promise<{chapter:string}>}) {
+  const environment=configuredCommerceEnvironment({databaseUrl:process.env.NEXT_PUBLIC_SUPABASE_URL,stripeSecretKey:process.env.STRIPE_SECRET_KEY,vercelEnvironment:process.env.VERCEL_ENV,liveEnabled:process.env.CHAPTER_LIVE_READER_ENABLED});
+  if(!environment || (environment==='test' && process.env.CHAPTER_TEST_READER_ENABLED!=='true')) return response({message:'Reader unavailable.'},503);
+  const {chapter:chapterId}=await params;
+  if(!/^[a-z0-9-]{1,80}$/.test(chapterId)) return response({message:'Unknown chapter.'},404);
+  try {
+    const admin=commerceAdmin();
+    const authorization=request.headers.get('authorization');
+    const auth=authorization ? await admin.auth.getUser(authorization.replace(/^Bearer /,'')) : await (await readerAuth()).auth.getUser();
+    const user=auth.data.user;
+    if(auth.error || !user) return response({message:'Sign in to read.'},401);
+    const {data:chapter,error}=await admin.from('chapter_products').select('*').eq('chapter_id',chapterId).maybeSingle();
+    if(error) throw error;
+    if(!chapter) return response({message:'Unknown chapter.'},404);
+    const {data:purchases,error:purchaseError}=await admin.from('chapter_purchases').select('user_id,chapter_id,status,environment').eq('user_id',user.id).eq('chapter_id',chapterId).eq('environment',environment);
+    if(purchaseError) throw purchaseError;
+    if(!canReadChapter({chapterNumber:chapter.chapter_number,published:chapter.published,releaseAt:chapter.release_at},chapterId,user.id,
+      (purchases??[]).map(p=>({userId:p.user_id,chapterId:p.chapter_id,status:p.status,environment:p.environment})),environment)) return response({message:'This profile does not have access.'},403);
+    const {data:pages,error:pageError}=await admin.from('chapter_pages').select('page_number,object_path,alt_text').eq('chapter_id',chapterId).order('page_number');
+    if(pageError || !pages?.length) return response({message:'Chapter pages are not ready.'},503);
+    const signed=await admin.storage.from('paid-chapter-pages').createSignedUrls(pages.map(p=>p.object_path),60);
+    if(signed.error || !signed.data || signed.data.some(p=>!p.signedUrl || p.error)) return response({message:'Pages temporarily unavailable.'},503);
+    return response({chapterId,title:chapter.title,expiresIn:60,pages:pages.map((p,i)=>({number:p.page_number,alt:p.alt_text,url:signed.data[i].signedUrl}))});
+  } catch { return response({message:'Reader temporarily unavailable.'},503); }
+}

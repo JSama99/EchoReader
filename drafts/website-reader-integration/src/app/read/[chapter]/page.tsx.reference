@@ -1,0 +1,4 @@
+import {PaidReader} from './reader';
+export default async function ChapterReader({params}:{params:Promise<{chapter:string}>}) {
+  return <PaidReader chapter={(await params).chapter}/>;
+}

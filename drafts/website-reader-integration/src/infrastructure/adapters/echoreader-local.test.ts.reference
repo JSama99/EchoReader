@@ -1,0 +1,23 @@
+import {describe,expect,it} from 'vitest';
+import {LocalEchoReaderAdapter} from './echoreader-local';
+
+describe('local EchoReader boundary',()=>{
+  it('keeps demonstration positions isolated by publication and adapter instance',async()=>{
+    const reader=new LocalEchoReaderAdapter();
+    const position={publicationId:'prologue',locator:'page-3',updatedAt:'2026-01-01T00:00:00Z'};
+    expect(await reader.saveReadingPosition(position)).toMatchObject({status:'ok',source:'local-demo'});
+    expect(await reader.getReadingPosition('prologue')).toEqual({status:'ok',source:'local-demo',value:position});
+    expect(await reader.getReadingPosition('signal-lost')).toMatchObject({value:null});
+    expect(await new LocalEchoReaderAdapter().getReadingPosition('prologue')).toMatchObject({value:null});
+  });
+  it('does not fabricate accounts, purchases, balances or ownership',async()=>{
+    const reader=new LocalEchoReaderAdapter();
+    const results=await Promise.all([reader.getIdentity(),reader.getEntitlement(),reader.getPurchasedLibrary(),reader.getEmberBalance(),reader.getCollection()]);
+    expect(results.every(result=>result.status==='unavailable')).toBe(true);
+  });
+  it('rejects invalid positions without storing them',async()=>{
+    const reader=new LocalEchoReaderAdapter();
+    expect(await reader.saveReadingPosition({publicationId:'prologue',locator:'',updatedAt:'invalid'})).toMatchObject({status:'unavailable'});
+    expect(await reader.getReadingPosition('prologue')).toMatchObject({value:null});
+  });
+});

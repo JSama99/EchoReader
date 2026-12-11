@@ -1,0 +1,12 @@
+/** Add the official listing URLs only after the stores publish them. */
+export const echoReaderDownloads: {platform:string; url:string|null; allowedHost:string}[] = [
+  {platform:'App Store',url:null,allowedHost:'apps.apple.com'},
+  {platform:'Google Play',url:null,allowedHost:'play.google.com'},
+];
+
+export function verifiedDownloadUrl(url:string|null, allowedHost:string):string|undefined {
+  try {
+    const parsed=new URL(url ?? '');
+    return parsed.protocol==='https:' && parsed.hostname===allowedHost && !parsed.username && !parsed.password ? parsed.href : undefined;
+  } catch {return undefined;}
+}

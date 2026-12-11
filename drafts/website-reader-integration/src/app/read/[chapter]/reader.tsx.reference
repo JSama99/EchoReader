@@ -1,0 +1,54 @@
+'use client';
+import {useEffect,useRef,useState} from 'react';
+import Link from 'next/link';
+type Page={number:number;alt:string;url:string};
+type Manifest={title:string;pages:Page[]};
+
+function ChapterPage({page,onError}:{page:Page;onError:()=>void}) {
+  const [src,setSrc]=useState(page.url);
+  const loaded=useRef(false);
+  useEffect(()=>{if(!loaded.current) setSrc(page.url)},[page.url]);
+  return <figure style={{margin:'1rem 0'}}>
+    {/* Keep already loaded pages stable when the private links are refreshed. */}
+    {/* eslint-disable-next-line @next/next/no-img-element */}
+    <img src={src} alt={page.alt} loading={page.number===1?'eager':'lazy'} style={{width:'100%',height:'auto'}} referrerPolicy="no-referrer" onLoad={()=>{loaded.current=true}} onError={()=>{loaded.current=false;onError()}}/>
+    <figcaption>Page {page.number}</figcaption>
+  </figure>;
+}
+export function PaidReader({chapter}:{chapter:string}) {
+  const [manifest,setManifest]=useState<Manifest|null>(null);
+  const [message,setMessage]=useState('Checking access…');
+  const [locked,setLocked]=useState(false);
+  const [signedOut,setSignedOut]=useState(false);
+  useEffect(()=>{
+    const controller=new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const refresh=()=>fetch(`/api/reader/chapters/${encodeURIComponent(chapter)}`,{cache:'no-store',signal:controller.signal}).then(async response=>{
+      const data=await response.json();
+      if(!response.ok) {setManifest(null);setLocked(response.status===403);setSignedOut(response.status===401);setMessage(data.message??'Unable to load chapter.');return;}
+      setManifest(data);setLocked(false);setSignedOut(false);setMessage('');
+      timer=setTimeout(refresh,45000);
+    }).catch(()=>{if(!controller.signal.aborted){setManifest(null);setLocked(false);setMessage('Unable to verify chapter access. Please reload and try again.');}});
+    refresh();
+    return ()=>{controller.abort();if(timer) clearTimeout(timer);};
+  },[chapter]);
+  async function buy() {
+    setMessage('Opening checkout…');
+    try {
+      const response=await fetch('/api/reader/checkout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chapterId:chapter})});
+      const data=await response.json();
+      if(!response.ok) {setSignedOut(response.status===401);setMessage(data.message);return;}
+      const url=new URL(data.url);
+      if(url.protocol!=='https:' || url.hostname!=='checkout.stripe.com') throw new Error('Invalid checkout');
+      window.location.assign(url.href);
+    } catch {setMessage('Checkout is temporarily unavailable.');}
+  }
+  return <main style={{maxWidth:'60rem',margin:'3rem auto',padding:'0 1rem'}}>
+    <Link href="/account">Reader account</Link>
+    <h1>{manifest?.title??'Chapter reader'}</h1>
+    {message&&<p role="status">{message}</p>}
+    {locked&&<button onClick={buy}>Unlock chapter · $4.99 USD</button>}
+    {signedOut&&<p><Link href="/account">Sign in with your purchasing profile</Link></p>}
+    {manifest?.pages.map(page=><ChapterPage key={`${chapter}:${page.number}`} page={page} onError={()=>setMessage('A page link expired or failed. A fresh link will be requested shortly; you can also reload.')}/>)}
+  </main>;
+}

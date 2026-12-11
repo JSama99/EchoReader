@@ -1,0 +1,24 @@
+export type ChapterAccess = {
+  chapterNumber: number;
+  published: boolean;
+  releaseAt: string | null;
+};
+export type PurchaseAccess = {
+  userId: string;
+  chapterId: string;
+  status: 'paid' | 'refunded' | 'disputed';
+  environment: 'test' | 'live';
+};
+
+/** Shared rule for web and mobile content delivery; never trust a client unlock. */
+export function canReadChapter(chapter: ChapterAccess, chapterId: string,
+  userId: string | null, purchases: PurchaseAccess[], environment: 'test' | 'live', now = Date.now()) {
+  if (!Number.isInteger(chapter.chapterNumber) || chapter.chapterNumber < 0 || !chapter.published) return false;
+  if (chapter.releaseAt !== null) {
+    const release = Date.parse(chapter.releaseAt);
+    if (!Number.isFinite(release) || release > now) return false;
+  }
+  if (chapter.chapterNumber <= 1) return true;
+  return userId !== null && purchases.some(p => p.userId === userId && p.chapterId === chapterId &&
+    p.status === 'paid' && p.environment === environment);
+}

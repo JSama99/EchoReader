@@ -1,0 +1,23 @@
+import type {EchoReaderGateway, IntegrationResult, PublicationId, ReadingPosition} from '../../domain/integration/echoreader';
+
+const unavailable = (): IntegrationResult<never> => ({status:'unavailable',reason:'EchoReader service is not connected.'});
+/** Ephemeral demonstration adapter. It never asserts identity, purchases or ownership. */
+export class LocalEchoReaderAdapter implements EchoReaderGateway {
+  private positions = new Map<PublicationId, ReadingPosition>();
+  async getIdentity() { return unavailable(); }
+  async getReadingPosition(publicationId: PublicationId): Promise<IntegrationResult<ReadingPosition | null>> {
+    const position = this.positions.get(publicationId);
+    return {status:'ok',value:position ? {...position} : null,source:'local-demo'};
+  }
+  async saveReadingPosition(position: ReadingPosition): Promise<IntegrationResult<void>> {
+    if (!position.publicationId.trim() || !position.locator.trim() || !Number.isFinite(Date.parse(position.updatedAt))) {
+      return {status:'unavailable',reason:'Invalid local reading position.'};
+    }
+    this.positions.set(position.publicationId,{...position});
+    return {status:'ok',value:undefined,source:'local-demo'};
+  }
+  async getEntitlement() { return unavailable(); }
+  async getPurchasedLibrary() { return unavailable(); }
+  async getEmberBalance() { return unavailable(); }
+  async getCollection() { return unavailable(); }
+}

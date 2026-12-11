@@ -1,0 +1,23 @@
+import {describe, expect, it} from 'vitest';
+import {canReadChapter, type PurchaseAccess} from './access';
+const chapter = {chapterNumber:2, published:true, releaseAt:null};
+const purchase: PurchaseAccess = {userId:'reader-a',chapterId:'chapter-2',status:'paid',environment:'live'};
+describe('chapter access', () => {
+  it('keeps the prologue and chapter one free', () => {
+    for (const chapterNumber of [0,1]) expect(canReadChapter({...chapter,chapterNumber},'free',null,[],'live')).toBe(true);
+  });
+  it('requires the purchasing profile and exact chapter', () => {
+    expect(canReadChapter(chapter,'chapter-2','reader-a',[purchase],'live')).toBe(true);
+    expect(canReadChapter(chapter,'chapter-2','reader-b',[purchase],'live')).toBe(false);
+    expect(canReadChapter(chapter,'chapter-3','reader-a',[purchase],'live')).toBe(false);
+    expect(canReadChapter(chapter,'chapter-2',null,[purchase],'live')).toBe(false);
+  });
+  it('rejects refunds, disputes, and test payments in live mode', () => {
+    for (const status of ['refunded','disputed'] as const) expect(canReadChapter(chapter,'chapter-2','reader-a',[{...purchase,status}],'live')).toBe(false);
+    expect(canReadChapter(chapter,'chapter-2','reader-a',[{...purchase,environment:'test'}],'live')).toBe(false);
+  });
+  it('never exposes unpublished or future chapters, even to purchasers', () => {
+    expect(canReadChapter({...chapter,published:false},'chapter-2','reader-a',[purchase],'live')).toBe(false);
+    for (const releaseAt of ['invalid','2099-01-01']) expect(canReadChapter({...chapter,releaseAt},'chapter-2','reader-a',[purchase],'live',0)).toBe(false);
+  });
+});

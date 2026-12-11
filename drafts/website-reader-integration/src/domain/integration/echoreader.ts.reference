@@ -1,0 +1,28 @@
+/** Proposed contracts only. They are not an EchoReader API specification. */
+export type PublicationId = string;
+export type ReaderIdentity = { provider: string; subject: string };
+export type ReadingPosition = {
+  publicationId: PublicationId;
+  /** Opaque locator supplied by the reading client; its format is not assumed here. */
+  locator: string;
+  updatedAt: string;
+};
+export type Entitlement = {
+  publicationId: PublicationId;
+  access: 'granted' | 'denied' | 'unknown';
+};
+export type CollectionItem = { assetId: string; publicationId?: PublicationId };
+export type IntegrationResult<T> =
+  | { status: 'ok'; value: T; source: 'local-demo' | 'service' }
+  | { status: 'unavailable'; reason: string };
+
+/** A future implementation must define authentication, conflict resolution and errors with EchoReader. */
+export interface EchoReaderGateway {
+  getIdentity(): Promise<IntegrationResult<ReaderIdentity>>;
+  getReadingPosition(publicationId: PublicationId): Promise<IntegrationResult<ReadingPosition | null>>;
+  saveReadingPosition(position: ReadingPosition): Promise<IntegrationResult<void>>;
+  getEntitlement(publicationId: PublicationId): Promise<IntegrationResult<Entitlement>>;
+  getPurchasedLibrary(): Promise<IntegrationResult<PublicationId[]>>;
+  getEmberBalance(): Promise<IntegrationResult<number>>;
+  getCollection(): Promise<IntegrationResult<CollectionItem[]>>;
+}
