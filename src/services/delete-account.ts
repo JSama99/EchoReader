@@ -4,7 +4,9 @@ type Reply = {status: 'save-code'; code: string} | {status: 'queued' | 'restorat
 /** Draft client: a verified matching backend and durable rate limits are required. */
 export async function accountRequest(baseUrl:string,accountProjectUrl:string|null,token:string,action:Action,code?:string):Promise<Reply> {
   const base=new URL(baseUrl);
-  if(base.origin!=='https://flamesigil.online' || base.username || base.password || accountProjectUrl!=='https://kjeldkesryyxbllkxiix.supabase.co' || !token) {
+  const production=base.origin==='https://flamesigil.online' && accountProjectUrl==='https://kjeldkesryyxbllkxiix.supabase.co';
+  const localTest=typeof __DEV__!=='undefined' && __DEV__ && base.origin==='http://127.0.0.1:3107' && accountProjectUrl==='https://ndivpiicrqjvrdhdahut.supabase.co';
+  if((!production && !localTest) || base.username || base.password || !token) {
     throw new Error('Account requests are unavailable.');
   }
   if(action!=='issue' && (!code || !/^[A-Za-z0-9_-]{43}$/.test(code))) throw new Error('Enter a valid recovery code.');

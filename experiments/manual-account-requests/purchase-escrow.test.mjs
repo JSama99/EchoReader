@@ -84,6 +84,21 @@ test('a replayed code cannot transfer purchases to a second account',async()=>{
   } finally {await db.close();}
 });
 
+test('a restored purchase can be preserved again if its new owner deletes their account',async()=>{
+  const db=await fixture();const third='00000000-0000-4000-8000-000000000003',secondDigest='b'.repeat(64);
+  try {
+    await db.query('insert into auth.users values ($1)',[third]);
+    await db.query('select public.experiment_escrow_purchases($1,$2)',[oldUser,digest]);
+    await db.query('select public.experiment_claim_purchases($1,$2)',[newUser,digest]);
+    await db.query('select public.experiment_escrow_purchases($1,$2)',[newUser,secondDigest]);
+    await db.query('select public.experiment_claim_purchases($1,$2)',[third,secondDigest]);
+    const rows=(await db.query('select user_id,status from public.chapter_purchases order by checkout_session_id')).rows;
+    assert.ok(rows.every(row=>row.user_id===third));
+    assert.deepEqual(rows.map(row=>row.status),['paid','refunded']);
+    await assert.rejects(db.query('select public.experiment_claim_purchases($1,$2)',[newUser,digest]));
+  } finally {await db.close();}
+});
+
 test('existing live webhook logic rejects a replay after a purchase changes owner',async()=>{
   const db=new PGlite();
   try {
@@ -117,5 +132,26 @@ test('experimental payment reference accepts original replay and rejects a diffe
     const result=await db.query("select user_id,status from public.chapter_purchases where checkout_session_id='session'");
     assert.equal(result.rows[0].user_id,newUser);
     assert.equal(result.rows[0].status,'refunded');
+  } finally {await db.close();}
+});
+
+test('experimental sandbox payment replay preserves restored ownership',async()=>{
+  const db=new PGlite();
+  try {
+    await db.exec(`create role anon;create role authenticated;create role service_role;
+      create table public.chapter_purchases(checkout_session_id text primary key,payment_intent_id text,user_id uuid,chapter_id text,environment text,status text,amount_minor int,currency text);
+      create table public.chapter_payment_events(event_id text primary key,event_type text);
+      create table public.chapter_payment_blocks(payment_intent_id text primary key,status text);
+      insert into public.chapter_purchases values ('test-session','test-intent','${oldUser}','chapter-two','test','paid',499,'usd');`);
+    await db.exec(await readFile(new URL('./payment-replay.sql',import.meta.url),'utf8'));
+    await db.query("update public.chapter_purchases set user_id=$1 where checkout_session_id='test-session'",[newUser]);
+    await db.query('select public.record_chapter_payment($1,$2,$3,$4,$5,$6,$7)',
+      ['replay','checkout.completed','test-intent','paid','test-session',oldUser,'chapter-two']);
+    const row=(await db.query("select user_id from public.chapter_purchases where checkout_session_id='test-session'")).rows[0];
+    assert.equal(row.user_id,newUser);
+    await db.exec('set role authenticated');
+    await assert.rejects(db.query('select public.record_chapter_payment($1,$2,$3,$4,$5,$6,$7)',
+      ['fake','checkout.completed','test-intent','paid','test-session',oldUser,'chapter-two']));
+    await db.exec('reset role');
   } finally {await db.close();}
 });

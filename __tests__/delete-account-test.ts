@@ -16,6 +16,11 @@ describe('manual account request client', () => {
     await expect(accountRequest(site,project,'token','restore','short')).rejects.toThrow('valid recovery code');
     expect(request).not.toHaveBeenCalled();
   });
+  it('allows the test project only against the explicitly configured local development endpoint',async()=>{
+    jest.spyOn(global,'fetch').mockResolvedValue({ok:true,json:async()=>({status:'save-code',code})} as Response);
+    await expect(accountRequest('http://127.0.0.1:3107','https://ndivpiicrqjvrdhdahut.supabase.co','token','issue')).resolves.toEqual({status:'save-code',code});
+    await expect(accountRequest('http://127.0.0.1:3108','https://ndivpiicrqjvrdhdahut.supabase.co','token','issue')).rejects.toThrow();
+  });
   it('returns a code only after the server confirms issuance',async()=>{
     jest.spyOn(global,'fetch').mockResolvedValue({ok:true,json:async()=>({status:'save-code',code})} as Response);
     await expect(accountRequest(site,project,'token','issue')).resolves.toEqual({status:'save-code',code});
