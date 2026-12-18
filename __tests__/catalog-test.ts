@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import {
   allChapters,
   allSeries,
+  chapterFrom,
   chaptersOf,
   codex,
   cypher,
@@ -21,7 +22,7 @@ import source from '../content-src/flame-sigil.json';
 import { pageImages } from '@/content/images';
 import { TRUSTED_ISSUERS } from '@/content/trust';
 import { imageSize } from '@/domain/import/sniff';
-import { signingPayload, validateManifest, type PublicationManifest } from '@/domain/manifest';
+import { MAX_ALT, signingPayload, validateManifest, type PublicationManifest } from '@/domain/manifest';
 import { comparePositions } from '@/domain/position';
 import { canonicalJson, computeChapterHash, verifyChapter } from '@/domain/pow';
 import { verifyManifestSignature, type TrustedIssuer } from '@/domain/signature';
@@ -226,6 +227,39 @@ describe('publication manifest', () => {
       'publications[3].editions[0].includesReading: every edition must include the readable chapter',
       'publications[4].chapterNumber: duplicate',
     ]);
+  });
+});
+
+describe('screen-reader descriptions in manifests', () => {
+  it('accepts optional publisher alt text on pages and panels', () => {
+    const m = clone();
+    m.publications[0].pages[0].alt = 'Opening splash.';
+    m.publications[0].pages[0].panels[0].alt = 'A close-up of the sigil.';
+    expect(validateManifest(m).ok).toBe(true);
+  });
+
+  it('rejects empty, non-text or overlong alt text, with precise paths', () => {
+    const m = clone();
+    m.publications[0].pages[0].alt = '   ';
+    (m.publications[0].pages[1].panels[0] as { alt?: unknown }).alt = 42;
+    m.publications[1].pages[0].alt = 'x'.repeat(MAX_ALT + 1);
+    const r = validateManifest(m);
+    expect(!r.ok && r.errors).toEqual([
+      'publications[0].pages[0].alt: optional text up to 600 characters',
+      'publications[0].pages[1].panels[0].alt: optional text up to 600 characters',
+      'publications[1].pages[0].alt: optional text up to 600 characters',
+    ]);
+  });
+
+  it('carries alt text from the manifest into the reader catalog', () => {
+    const m = clone();
+    m.publications[0].pages[0].alt = 'Opening splash.';
+    m.publications[0].pages[0].panels[0].alt = 'A close-up of the sigil.';
+    const chapter = chapterFrom(m.series.id, m.publications[0]);
+    expect(chapter.pages[0].alt).toBe('Opening splash.');
+    expect(chapter.pages[0].panels[0].alt).toBe('A close-up of the sigil.');
+    // Pages without descriptions stay without them.
+    expect(chapter.pages[1].alt).toBeUndefined();
   });
 });
 

@@ -33,6 +33,7 @@ Prologue panel boxes were measured from the pure-white gutters in each page (32 
 2. Add static `require()` entries to `src/content/images.ts` (`pageImages`), because Metro needs them.
 3. Edit `content-src/flame-sigil.json`, the editorial source:
    - `pages`: `{ id, label, file, asset: "bundled:<id>", panels, glyphs }` in reading order. Panels are normalized rects; glyphs reference a Codex entry and a panel index.
+   - Optional `alt` on a page and/or a panel: a screen-reader description (see below).
    - `contentStatus`: `complete` when every page of the master is present.
    - `availability`: `published`, or `scheduled` with `releaseAt`.
    - `access`: `free`, or `paid` with `previewPages` and editions.
@@ -41,6 +42,23 @@ Prologue panel boxes were measured from the pure-white gutters in each page (32 
 5. Run `npm run verify`.
 
 Paid chapters must not be bundled in full: the manifest validator rejects any public `asset` on a paid page beyond the preview, and any asset on an unpublished page. Paid pages are delivered by the content service (see `docs/v0.2/06-MANIFEST-SPEC.md`).
+
+## Screen-reader descriptions (alt text)
+
+VoiceOver and TalkBack read comic art from the manifest. Without descriptions they say only "Page 4"; with them a blind or low-vision reader can follow the story. Descriptions are story text, so they come from the creator: the app never generates them.
+
+```json
+{ "id": "fs1-p04", "label": "4", "alt": "Night over the Atlanta skyline.",
+  "panels": [
+    { "id": "radio", "rect": { "x": 0, "y": 0, "w": 1, "h": 0.3 }, "alt": "Kai turns the dial of his grandfather's shortwave radio." }
+  ] }
+```
+
+- `alt` is optional on any page and any panel; up to 600 characters, not empty. The validator rejects anything else with the exact path.
+- **Sigil View** reads the current panel: "Page 4, panel 1 of 5. Kai turns the dial…". A panel without `alt` falls back to the page's.
+- **Pages and Scroll** read the whole page: the page's `alt`, or else each described panel in order ("Panel 1: …").
+- Include lettering that matters (balloons, captions, sound effects) in the description; the art is an image to a screen reader.
+- After adding descriptions run `npm run build-manifests` (they are part of the signed manifest) and `npm run verify`.
 
 ## Right-to-left (manga) titles
 

@@ -1,6 +1,7 @@
-import { useMemo, useRef, useState } from 'react';
+import { useImperativeHandle, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ScrollView,
+  View,
   type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -11,6 +12,7 @@ import { fitPageWidth, panelAtLine, type Step } from '@/domain/sigil';
 import { MAX_ZOOM } from '@/domain/zoom';
 import type { Chapter, GlyphHotspot, Position } from '@/domain/types';
 
+import type { ReaderNavRef } from './nav';
 import { PageArt } from './page-art';
 
 const GUTTER = 10;
@@ -35,6 +37,9 @@ export function ScrollReader({
   onStep,
   onGlyph,
   onTap,
+  reduceMotion = false,
+  nav,
+  end,
 }: {
   chapter: Chapter;
   /** Readable pages (fewer than chapter.pages for previews). */
@@ -47,12 +52,19 @@ export function ScrollReader({
   onStep: (s: Step) => void;
   onGlyph: (g: GlyphHotspot) => void;
   onTap: () => void;
+  reduceMotion?: boolean;
+  /** Keyboard and scrubber navigation. */
+  nav?: ReaderNavRef;
+  /** Shown at the foot of the strip (the chapter-end card). */
+  end?: ReactNode;
 }) {
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const last = useRef<string>('');
   const dragged = useRef(false);
   const scroll = useRef<ScrollViewInstance>(null);
   const restored = useRef(false);
+  // Latest scroll metrics, in zoomed points.
+  const metrics = useRef({ y: 0, zoom: 1, height: 0, content: 0 });
   const [start] = useState(initial);
   const pages = useMemo(() => chapter.pages.slice(0, pageCount), [chapter.pages, pageCount]);
 
@@ -74,12 +86,39 @@ export function ScrollReader({
     if (startY > 0) scroll.current?.scrollTo({ y: startY, animated: false });
   };
 
+  useImperativeHandle(
+    nav,
+    () => ({
+      turn(dir) {
+        const { y, height, content } = metrics.current;
+        const h = height || viewport.height;
+        const max = Math.max(0, content - h);
+        if ((dir === 1 && y >= max - 1) || (dir === -1 && y <= 1)) return false;
+        // Keep a sliver of the previous screen for continuity.
+        const target = Math.min(max, Math.max(0, y + dir * h * 0.85));
+        scroll.current?.scrollTo({ y: target, animated: !reduceMotion });
+        return true;
+      },
+      goTo(page) {
+        const l = layout[Math.min(Math.max(0, page), layout.length - 1)];
+        if (l) scroll.current?.scrollTo({ y: l.top * metrics.current.zoom, animated: !reduceMotion });
+      },
+    }),
+    [layout, viewport.height, reduceMotion],
+  );
+
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    if (!restored.current) return;
     const { contentOffset, layoutMeasurement, contentSize, zoomScale = 1 } = e.nativeEvent;
-    const atEnd = contentOffset.y + layoutMeasurement.height >= contentSize.height - 24;
+    // Hidden: the offset reads 0, which is not where the reader is.
+    if (layoutMeasurement.height === 0) return;
+    metrics.current = { y: contentOffset.y, zoom: zoomScale || 1, height: layoutMeasurement.height, content: contentSize.height };
+    if (!restored.current) return;
     // Layout is in unzoomed points; scroll metrics are zoomed.
-    const line = (contentOffset.y + layoutMeasurement.height * 0.5) / (zoomScale || 1);
+    const z = zoomScale || 1;
+    const final = layout[layout.length - 1];
+    // The end of the art (not of the strip, which also holds the end card).
+    const atEnd = !!final && contentOffset.y + layoutMeasurement.height >= (final.top + final.height) * z - 24;
+    const line = (contentOffset.y + layoutMeasurement.height * 0.5) / z;
     let page = 0;
     layout.forEach((l, i) => {
       if (l.top <= line) page = i;
@@ -101,7 +140,9 @@ export function ScrollReader({
     <ScrollView
       ref={scroll}
       style={{ flex: 1, backgroundColor: background }}
-      onLayout={(e: LayoutChangeEvent) => setViewport(e.nativeEvent.layout)}
+      // A hidden reader (behind a full-screen modal on web) lays out at 0×0;
+      // keep the last real size so the strip and its position survive.
+      onLayout={(e: LayoutChangeEvent) => e.nativeEvent.layout.width > 0 && setViewport(e.nativeEvent.layout)}
       onScroll={onScroll}
       scrollEventThrottle={64}
       onContentSizeChange={restore}
@@ -137,6 +178,12 @@ export function ScrollReader({
             onGlyph={onGlyph}
           />
         ))}
+      {viewport.width > 0 && end && (
+        // Taps on the card's buttons must not toggle the reader chrome.
+        <View style={{ paddingHorizontal: 16, paddingTop: 32, paddingBottom: 24 }} onTouchEnd={(e) => e.stopPropagation()}>
+          {end}
+        </View>
+      )}
     </ScrollView>
   );
 }
