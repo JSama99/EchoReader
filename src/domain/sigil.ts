@@ -13,25 +13,35 @@ export function fitPageWidth(page: { width: number; height: number }, viewportWi
   return { width: viewportWidth, height: (viewportWidth * page.height) / page.width };
 }
 
+export type Insets = { top: number; right: number; bottom: number; left: number };
+export const NO_INSETS: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
+
+/**
+ * `insets` reserve screen edges the panel must stay clear of (the notch or
+ * Dynamic Island, the home indicator). The panel is centered in what is left.
+ */
 export function cameraForRect(
   rect: NormRect,
   pageSize: Size,
   viewport: Size,
   padding = 16,
   maxScale = 4,
+  insets: Insets = NO_INSETS,
 ): Camera {
   const rw = Math.max(1, rect.w * pageSize.width);
   const rh = Math.max(1, rect.h * pageSize.height);
-  const availW = Math.max(1, viewport.width - padding * 2);
-  const availH = Math.max(1, viewport.height - padding * 2);
+  const availW = Math.max(1, viewport.width - insets.left - insets.right - padding * 2);
+  const availH = Math.max(1, viewport.height - insets.top - insets.bottom - padding * 2);
   const scale = Math.min(availW / rw, availH / rh, maxScale);
   const cx = (rect.x + rect.w / 2) * pageSize.width;
   const cy = (rect.y + rect.h / 2) * pageSize.height;
+  const centerX = insets.left + (viewport.width - insets.left - insets.right) / 2;
+  const centerY = insets.top + (viewport.height - insets.top - insets.bottom) / 2;
   // Transform is applied as: translate, then scale around the page origin.
   return {
     scale,
-    translateX: viewport.width / 2 - cx * scale,
-    translateY: viewport.height / 2 - cy * scale,
+    translateX: centerX - cx * scale,
+    translateY: centerY - cy * scale,
   };
 }
 
@@ -59,6 +69,37 @@ export function prevStep(pages: Page[], at: Step): Step | null {
     return { page: at.page - 1, panel: Math.max(0, prev.panels.length - 1) };
   }
   return null;
+}
+
+/**
+ * Whole-page steps, for Sigil View's full-page mode: seeing a page counts as
+ * reaching its last panel (as in Pages mode), so fragments and glyphs unlock.
+ */
+export function nextPageStep(pages: Page[], at: Step): Step | null {
+  const next = pages[at.page + 1];
+  return next ? { page: at.page + 1, panel: Math.max(0, next.panels.length - 1) } : null;
+}
+
+export function prevPageStep(pages: Page[], at: Step): Step | null {
+  const prev = pages[at.page - 1];
+  return prev ? { page: at.page - 1, panel: Math.max(0, prev.panels.length - 1) } : null;
+}
+
+/** One step in Sigil View: by panel, or by page in full-page mode. */
+export function sigilStep(pages: Page[], at: Step, dir: 1 | -1, fullPage: boolean): Step | null {
+  if (fullPage) return dir === 1 ? nextPageStep(pages, at) : prevPageStep(pages, at);
+  return dir === 1 ? nextStep(pages, at) : prevStep(pages, at);
+}
+
+/**
+ * A horizontal swipe turns like a page: dragging the art toward the reading
+ * start goes forward (leftward for left-to-right books, rightward for manga).
+ * Short or mostly vertical movements are taps, not swipes.
+ */
+export function swipeAction(dx: number, dy: number, direction: ReadingDirection, min = 40): 'next' | 'prev' | null {
+  if (Math.abs(dx) < min || Math.abs(dx) < Math.abs(dy) * 1.5) return null;
+  const forward = direction === 'rtl' ? dx > 0 : dx < 0;
+  return forward ? 'next' : 'prev';
 }
 
 /**

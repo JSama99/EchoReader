@@ -2,8 +2,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
-import { useReducedMotion } from 'react-native-reanimated';
+import { Platform, Pressable, StyleSheet, View } from 'react-native';
+import Animated, { FadeIn, FadeOut, useReducedMotion } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { fragments, getChapter, getSeries } from '@/content/catalog';
@@ -12,8 +12,12 @@ import { canOpen, canReadFully, readablePageCount } from '@/domain/commerce/acce
 import { newlyFound } from '@/domain/fragments';
 import { chapterFromLocal, isLocalKey, localIdOf, chapterName } from '@/domain/library';
 import { resolveMode } from '@/domain/reading-mode';
-import { chapterProgress, nextStep, prevStep, type Step } from '@/domain/sigil';
+import { keyAction, type NavAction } from '@/domain/reader-nav';
+import { chapterProgress, sigilStep, type Step } from '@/domain/sigil';
 import type { Capability, Chapter, GlyphHotspot, ReadingDirection, ReadingMode, Series } from '@/domain/types';
+import { ChapterEnd } from '@/reader/chapter-end';
+import type { ReaderNav } from '@/reader/nav';
+import { Scrubber } from '@/reader/scrubber';
 import { EchoCard, PowSheet, SettingsSheet } from '@/reader/sheets';
 import { PagesReader } from '@/reader/pages-reader';
 import { ScrollReader } from '@/reader/scroll-reader';
@@ -24,7 +28,7 @@ import { furthestOf, useAccess, useCatalogVersion, useNow } from '@/state/derive
 import { useDispatch, useReader } from '@/state/store';
 import { color, radius } from '@/theme/tokens';
 import { Back, Bookmark, Settings } from '@/ui/icons';
-import { Button, IconButton, ProgressBar, T } from '@/ui/kit';
+import { Button, IconButton, T } from '@/ui/kit';
 import { PowSeal, useVerification } from '@/ui/pow-seal';
 
 const PAPER = '#F4F1EA';
@@ -65,7 +69,7 @@ export default function Reader() {
       chapterIds: [chapter.id],
       status: 'live',
     };
-    return <ReaderView chapter={chapter} series={series} direction={pub.direction} caps={series.capabilities} readable={chapter.pages.length} full format={pub.format} />;
+    return <ReaderView chapter={chapter} series={series} direction={pub.direction} caps={series.capabilities} readable={chapter.pages.length} full format={pub.format} local />;
   }
 
   return <CatalogReader id={id} />;
@@ -98,6 +102,7 @@ function ReaderView({
   readable,
   full,
   format,
+  local = false,
 }: {
   chapter: Chapter;
   series: Series;
@@ -106,6 +111,7 @@ function ReaderView({
   readable: number;
   full: boolean;
   format?: string;
+  local?: boolean;
 }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -126,7 +132,10 @@ function ReaderView({
   const [powOpen, setPowOpen] = useState(false);
   const [fullPage, setFullPage] = useState(false);
   const [previewEnded, setPreviewEnded] = useState(false);
+  // Sigil View's end sheet (Scroll and Pages show the end card inline).
+  const [ended, setEnded] = useState(false);
   const powShown = useRef(false);
+  const nav = useRef<ReaderNav>(null);
 
   const modes = modesFor(caps);
   const mode = supportedMode(resolveMode(series, state.seriesModes, state.globalMode), caps);
@@ -192,13 +201,71 @@ function ReaderView({
     dispatch({ type: 'setMode', seriesId: series.id, mode: m, remember });
     track({ name: 'mode_change', mode: m });
   };
+  // Past the last panel: the end sheet for a full chapter, else the preview end.
+  const onEnd = () => (full ? setEnded(true) : setPreviewEnded(true));
   const stepBy = (dir: 1 | -1) => {
-    const t = dir === 1 ? nextStep(pages, step) : prevStep(pages, step);
+    const t = sigilStep(pages, step, dir, fullPage);
     if (t) report(t);
-    else if (dir === 1 && !full) setPreviewEnded(true);
+    else if (dir === 1) onEnd();
   };
-  const onEnd = () => (full ? router.back() : setPreviewEnded(true));
+  /** One step forward or back in any mode (keyboard, chrome buttons). */
+  const turn = (dir: 1 | -1) => {
+    if (mode === 'sigil') return stepBy(dir);
+    const moved = nav.current?.turn(dir) ?? false;
+    if (!moved && dir === 1 && !full) setPreviewEnded(true);
+  };
+  /** Jump to the top of a page (scrubber, Home/End). */
+  const goTo = (target: number) => {
+    const p = Math.min(Math.max(0, target), pages.length - 1);
+    if (mode === 'sigil') {
+      if (p !== step.page) report({ page: p, panel: fullPage ? Math.max(0, pages[p].panels.length - 1) : 0 });
+    } else nav.current?.goTo(p);
+  };
+  const toggleFullPage = () => {
+    // Back from the whole page to its first panel, so reading resumes in order.
+    if (fullPage) setStep((s) => ({ page: s.page, panel: 0 }));
+    setFullPage((f) => !f);
+  };
+  // Opened from a link (web) there is nothing to go back to: go to the series or Library.
+  const close = () => (router.canGoBack() ? router.back() : router.replace(local ? '/library' : `/series/${series.id}`));
+  const overlay = settings || !!echo || powOpen || previewEnded || ended;
+  const closeTop = () => {
+    if (settings) setSettings(false);
+    else if (echo) setEcho(null);
+    else if (powOpen) setPowOpen(false);
+    else if (ended) setEnded(false);
+    else if (previewEnded) setPreviewEnded(false);
+    else close();
+  };
+  const act = (a: NavAction) => {
+    if (a === 'close') return closeTop();
+    if (overlay) return;
+    if (a === 'menu') return setChrome((c) => !c);
+    if (a === 'next' || a === 'prev') return turn(a === 'next' ? 1 : -1);
+    goTo(a === 'first' ? 0 : pages.length - 1);
+  };
+
+  // Keyboard (web and desktop): arrows, space, page keys, Home/End, Esc, M.
+  const latestAct = useRef(act);
+  useEffect(() => {
+    latestAct.current = act;
+  });
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
+      const a = keyAction({ key: e.key, shift: e.shiftKey, modifier: e.metaKey || e.ctrlKey || e.altKey, mode, direction });
+      if (!a) return;
+      e.preventDefault();
+      latestAct.current(a);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mode, direction]);
   const ink = state.readerTheme === 'light' ? color.soot : color.bone;
+  const endCard = full ? <ChapterEnd chapter={chapter} series={series} caps={caps} local={local} onClose={close} /> : undefined;
+  const fade = reduceMotion ? {} : { entering: FadeIn.duration(160), exiting: FadeOut.duration(160) };
 
   return (
     <View style={{ flex: 1, backgroundColor: background }}>
@@ -219,6 +286,8 @@ function ReaderView({
           onGlyph={onGlyph}
           onMenu={() => setChrome((c) => !c)}
           onEnd={onEnd}
+          onInteract={() => setChrome(false)}
+          insets={insets}
         />
       )}
       {mode === 'scroll' && (
@@ -233,6 +302,9 @@ function ReaderView({
           onStep={report}
           onGlyph={onGlyph}
           onTap={() => setChrome((c) => !c)}
+          reduceMotion={reduceMotion}
+          nav={nav}
+          end={endCard}
         />
       )}
       {mode === 'pages' && (
@@ -250,65 +322,80 @@ function ReaderView({
           onStep={report}
           onGlyph={onGlyph}
           onTap={() => setChrome((c) => !c)}
+          nav={nav}
+          end={endCard}
         />
       )}
 
       {chrome && (
         <>
-          <LinearGradient colors={['rgba(11,10,9,0.97)', 'rgba(11,10,9,0.9)', 'rgba(11,10,9,0)']} locations={[0, 0.72, 1]} style={[styles.top, { paddingTop: insets.top + 4 }]}>
-            <IconButton label="Close reader" onPress={() => router.back()}>
-              <Back />
-            </IconButton>
-            <View style={{ flex: 1, gap: 2 }}>
-              <T v="bodyStrong" numberOfLines={1}>
-                {chapterName(chapter)}
-              </T>
-              <T v="mono" style={{ fontSize: 11 }} numberOfLines={1}>
-                {format ? `${format.toUpperCase()} · ` : `${series.title.toUpperCase()} · `}PAGE {page?.label}
-                {mode === 'sigil' && page && page.panels.length > 0 ? ` · PANEL ${step.panel + 1}/${page.panels.length}` : ''}
-                {!full ? ' · PREVIEW' : ''}
-              </T>
-            </View>
-            {has(caps, 'verification') && <PowSeal result={verify} onPress={verify?.status === 'mismatch' ? () => setPowOpen(true) : undefined} />}
-            <IconButton
-              label={bookmarked ? 'Remove bookmark' : 'Bookmark this page'}
-              onPress={() => dispatch({ type: 'toggleBookmark', key, chapterId: chapter.id, page: step.page, now: Date.now() })}
-            >
-              <Bookmark filled={bookmarked} />
-            </IconButton>
-            <IconButton label="Reading settings" onPress={() => setSettings(true)}>
-              <Settings />
-            </IconButton>
-          </LinearGradient>
-
-          <LinearGradient colors={['rgba(11,10,9,0)', 'rgba(11,10,9,0.96)']} style={[styles.bottom, { paddingBottom: insets.bottom + 14 }]}>
-            {mode === 'sigil' && (
-              <IconButton label={direction === 'rtl' ? 'Next panel' : 'Previous panel'} onPress={() => stepBy(direction === 'rtl' ? 1 : -1)} style={styles.navBtn}>
-                <T v="mono" style={{ color: color.bone, fontSize: 16 }}>
-                  ‹
-                </T>
+          {/* Layout animations need a plain view (they measure it), so the gradients sit inside one. */}
+          <Animated.View {...fade} style={styles.topBar}>
+            <LinearGradient colors={['rgba(11,10,9,0.97)', 'rgba(11,10,9,0.9)', 'rgba(11,10,9,0)']} locations={[0, 0.72, 1]} style={[styles.top, { paddingTop: insets.top + 4 }]}>
+              <IconButton label="Close reader" onPress={close}>
+                <Back />
               </IconButton>
-            )}
-            <T v="mono">P. {page?.label}</T>
-            <ProgressBar value={progress} track={color.ash} height={4} style={{ flex: 1 }} />
-            <T v="mono">
-              {chapter.pages.length} PP
-            </T>
-            {mode === 'sigil' && (
-              <>
-                <Pressable accessibilityRole="button" accessibilityLabel={fullPage ? 'Back to panel view' : 'Show full page'} onPress={() => setFullPage((f) => !f)} style={styles.pill}>
-                  <T v="mono" style={{ color: color.bone }}>
-                    {fullPage ? 'PANEL' : 'PAGE'}
-                  </T>
-                </Pressable>
-                <IconButton label={direction === 'rtl' ? 'Previous panel' : 'Next panel'} onPress={() => stepBy(direction === 'rtl' ? -1 : 1)} style={styles.navBtn}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <T v="bodyStrong" numberOfLines={1}>
+                  {chapterName(chapter)}
+                </T>
+                <T v="mono" style={{ fontSize: 11 }} numberOfLines={1}>
+                  {format ? `${format.toUpperCase()} · ` : `${series.title.toUpperCase()} · `}PAGE {page?.label}
+                  {mode === 'sigil' && page && page.panels.length > 0 && !fullPage ? ` · PANEL ${step.panel + 1}/${page.panels.length}` : ''}
+                  {!full ? ' · PREVIEW' : ''}
+                </T>
+              </View>
+              {has(caps, 'verification') && <PowSeal result={verify} onPress={verify?.status === 'mismatch' ? () => setPowOpen(true) : undefined} />}
+              <IconButton
+                label={bookmarked ? 'Remove bookmark' : 'Bookmark this page'}
+                onPress={() => dispatch({ type: 'toggleBookmark', key, chapterId: chapter.id, page: step.page, now: Date.now() })}
+              >
+                <Bookmark filled={bookmarked} />
+              </IconButton>
+              <IconButton label="Reading settings" onPress={() => setSettings(true)}>
+                <Settings />
+              </IconButton>
+            </LinearGradient>
+          </Animated.View>
+
+          <Animated.View {...fade} style={styles.bottomBar}>
+            <LinearGradient colors={['rgba(11,10,9,0)', 'rgba(11,10,9,0.96)']} style={[styles.bottom, { paddingBottom: insets.bottom + 14 }]}>
+              {mode === 'sigil' && (
+                <IconButton label={`${direction === 'rtl' ? 'Next' : 'Previous'} ${fullPage ? 'page' : 'panel'}`} onPress={() => stepBy(direction === 'rtl' ? 1 : -1)} style={styles.navBtn}>
                   <T v="mono" style={{ color: color.bone, fontSize: 16 }}>
-                    ›
+                    ‹
                   </T>
                 </IconButton>
-              </>
-            )}
-          </LinearGradient>
+              )}
+              <T v="mono">P. {page?.label}</T>
+              <Scrubber
+                value={progress}
+                totalPages={chapter.pages.length}
+                readablePages={pages.length}
+                page={step.page}
+                pageLabel={(i) => chapter.pages[i]?.label ?? String(i + 1)}
+                onSeek={goTo}
+                style={{ flex: 1 }}
+              />
+              <T v="mono">
+                {chapter.pages.length} PP
+              </T>
+              {mode === 'sigil' && (
+                <>
+                  <Pressable accessibilityRole="button" accessibilityLabel={fullPage ? 'Back to panel view' : 'Show full page'} onPress={toggleFullPage} style={styles.pill}>
+                    <T v="mono" style={{ color: color.bone }}>
+                      {fullPage ? 'PANEL' : 'PAGE'}
+                    </T>
+                  </Pressable>
+                  <IconButton label={`${direction === 'rtl' ? 'Previous' : 'Next'} ${fullPage ? 'page' : 'panel'}`} onPress={() => stepBy(direction === 'rtl' ? -1 : 1)} style={styles.navBtn}>
+                    <T v="mono" style={{ color: color.bone, fontSize: 16 }}>
+                      ›
+                    </T>
+                  </IconButton>
+                </>
+              )}
+            </LinearGradient>
+          </Animated.View>
         </>
       )}
 
@@ -321,6 +408,13 @@ function ReaderView({
           <T v="body">Choose an edition to read the complete chapter. Every edition includes the full chapter.</T>
           <Button label="See editions" onPress={() => router.replace(`/editions/${chapter.id}`)} />
           <Button kind="ghost" label="Back to preview" onPress={() => setPreviewEnded(false)} />
+        </View>
+      )}
+
+      {ended && full && mode === 'sigil' && (
+        <View style={[StyleSheet.absoluteFill, styles.endScrim, { paddingBottom: insets.bottom + 16, paddingTop: insets.top + 16 }]} accessibilityViewIsModal>
+          <ChapterEnd chapter={chapter} series={series} caps={caps} local={local} onClose={close} />
+          <Button kind="ghost" label="Stay on this page" onPress={() => setEnded(false)} style={{ maxWidth: 520, width: '100%', alignSelf: 'center' }} />
         </View>
       )}
 
@@ -353,9 +447,12 @@ function ReaderView({
 }
 
 const styles = StyleSheet.create({
-  top: { position: 'absolute', left: 0, right: 0, top: 0, flexDirection: 'row', alignItems: 'center', gap: 2, paddingHorizontal: 8, paddingBottom: 18 },
-  bottom: { position: 'absolute', left: 0, right: 0, bottom: 0, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingTop: 24 },
+  topBar: { position: 'absolute', left: 0, right: 0, top: 0 },
+  bottomBar: { position: 'absolute', left: 0, right: 0, bottom: 0 },
+  top: { flexDirection: 'row', alignItems: 'center', gap: 2, paddingHorizontal: 8, paddingBottom: 18 },
+  bottom: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingTop: 24 },
   pill: { paddingVertical: 6, paddingHorizontal: 10, borderRadius: radius.full, borderWidth: 1, borderColor: color.ash, minHeight: 32, justifyContent: 'center' },
   navBtn: { borderRadius: radius.full, borderWidth: 1, borderColor: color.ash },
+  endScrim: { backgroundColor: color.scrim, justifyContent: 'flex-end', paddingHorizontal: 16, gap: 10 },
   previewEnd: { position: 'absolute', left: 0, right: 0, bottom: 0, gap: 14, padding: 24, borderTopLeftRadius: 26, borderTopRightRadius: 26, backgroundColor: color.char, borderTopWidth: 1, borderColor: color.ash, maxWidth: 640, alignSelf: 'center', width: '100%' },
 });

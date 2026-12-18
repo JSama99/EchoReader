@@ -15,14 +15,20 @@ src/
     manifest.ts      publication manifest v1: types and strict validator
     signature.ts     ed25519 issuer verification
     pow.ts           SHA-256 page/publication integrity
-    sigil.ts         Sigil View camera, tap zones, spreads
+    sigil.ts         Sigil View camera (safe-area aware), steps, tap zones,
+                     swipes, spreads
+    reader-nav.ts    keyboard map, progress-bar seeking
+    up-next.ts       what to offer after a chapter (read / unlock / soon)
+    a11y.ts          screen-reader labels from publisher alt text
     spoilers.ts, fragments.ts, position.ts, reading-mode.ts, fit.ts,
     analytics.ts, achievements.ts
   content/           runtime catalog built from signed manifests, plus lore
   state/             ReaderState v2 reducer, persistence, derived hooks
   services/          device I/O: importer, page store, PDF, commerce,
                      identity, analytics, POW hashing, config
-  reader/            Sigil / Scroll / Pages readers, zoom, sheets
+  reader/            Sigil / Scroll / Pages readers, zoom, sheets,
+                     chapter-end card, progress scrubber; Scroll and Pages
+                     expose a ReaderNav handle (turn / goTo) to the screen
                      (zoom-surface.ios.tsx: native UIScrollView zoom;
                      zoom-surface.tsx: gesture-handler zoom for Android/web;
                      geometry in domain/zoom.ts)

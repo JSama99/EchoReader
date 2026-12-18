@@ -27,6 +27,8 @@ export const MANIFEST_SCHEMA = 'echoreader.manifest/1';
 export type ManifestPage = {
   id: string;
   label: string;
+  /** Screen-reader description of the page (optional, publisher-written). */
+  alt?: string;
   width: number;
   height: number;
   /** SHA-256 of the page file bytes (hex). */
@@ -112,6 +114,10 @@ function rectOk(r: unknown): r is NormRect {
 }
 
 /** Strict structural validation. Unknown data never reaches the reader. */
+/** Longest accepted alt text: a few sentences, not a script. */
+export const MAX_ALT = 600;
+const altOk = (v: unknown) => v === undefined || (typeof v === 'string' && v.trim().length > 0 && v.length <= MAX_ALT);
+
 export function validateManifest(raw: unknown): ValidationResult {
   const errors: string[] = [];
   const err = (path: string, msg: string) => errors.push(`${path}: ${msg}`);
@@ -188,7 +194,11 @@ export function validateManifest(raw: unknown): ValidationResult {
       if (!isInt(pg.width, 1) || !isInt(pg.height, 1)) err(`${pp}`, 'pixel width and height required');
       if (!isStr(pg.sha256) || !HEX64.test(pg.sha256)) err(`${pp}.sha256`, '64 hex chars required');
       if (!isInt(pg.bytes, 1)) err(`${pp}.bytes`, 'required');
-      (pg.panels ?? []).forEach((pn, q) => rectOk(pn.rect) || err(`${pp}.panels[${q}]`, 'rect outside page'));
+      if (!altOk(pg.alt)) err(`${pp}.alt`, `optional text up to ${MAX_ALT} characters`);
+      (pg.panels ?? []).forEach((pn, q) => {
+        if (!rectOk(pn.rect)) err(`${pp}.panels[${q}]`, 'rect outside page');
+        if (!altOk(pn.alt)) err(`${pp}.panels[${q}].alt`, `optional text up to ${MAX_ALT} characters`);
+      });
       (pg.glyphs ?? []).forEach((g, q) => {
         if (!rectOk(g.rect)) err(`${pp}.glyphs[${q}]`, 'rect outside page');
         if (!isInt(g.panel, 0) || g.panel >= (pg.panels ?? []).length) err(`${pp}.glyphs[${q}].panel`, 'must reference a panel');

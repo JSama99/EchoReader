@@ -84,13 +84,15 @@ const pageFrom = (p: ManifestPublication['pages'][number]): Page => ({
   id: p.id,
   src: p.asset && !p.asset.startsWith('bundled:') ? p.asset : undefined,
   label: p.label,
+  alt: p.alt,
   width: p.width,
   height: p.height,
   panels: p.panels,
   glyphs: p.glyphs,
 });
 
-const chapterFrom = (seriesId: string, p: ManifestPublication): Chapter => ({
+/** A manifest publication as the reader sees it. Exported for tests. */
+export const chapterFrom = (seriesId: string, p: ManifestPublication): Chapter => ({
   id: p.publicationId,
   seriesId,
   number: p.chapterNumber,

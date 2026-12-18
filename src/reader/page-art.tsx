@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { commentCount, panelKey } from '@/content/catalog';
 import { pageImages } from '@/content/images';
+import { pageLabel } from '@/domain/a11y';
 import { activeGlyphs } from '@/domain/spoilers';
 import type { GlyphHotspot, Page, Position } from '@/domain/types';
 import { color, radius } from '@/theme/tokens';
@@ -49,7 +50,7 @@ export function PageArt({
     : [];
 
   return (
-    <View style={{ width, height }} accessibilityRole="image" accessibilityLabel={`Page ${page.label}`}>
+    <View style={{ width, height }} accessibilityRole="image" accessibilityLabel={pageLabel(page)}>
       {source ? (
         <Image source={source} style={StyleSheet.absoluteFill} contentFit="fill" transition={150} recyclingKey={page.id} />
       ) : (

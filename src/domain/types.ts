@@ -39,6 +39,8 @@ export type Panel = {
   id: string;
   /** Camera target for Sigil View. Panels may overlap (diagonal gutters). */
   rect: NormRect;
+  /** Publisher-written description read by screen readers (VoiceOver, TalkBack). */
+  alt?: string;
 };
 
 export type GlyphHotspot = {
@@ -58,6 +60,8 @@ export type Page = {
   src?: string;
   /** Printed label, e.g. "4" or "End". */
   label: string;
+  /** Publisher-written description of the whole page, for screen readers. */
+  alt?: string;
   /** Pixel size of the source art; used for aspect ratio. */
   width: number;
   height: number;

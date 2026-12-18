@@ -11,6 +11,8 @@ import {
   fitPageWidth,
   hitRect,
   nextStep,
+  sigilStep,
+  swipeAction,
   originCompensation,
   panelAtLine,
   prevStep,
@@ -331,5 +333,57 @@ describe('spreads', () => {
     expect(spreadsFor(5, true)).toEqual([[0, 1], [2, 3], [4]]);
     expect(spreadsFor(3, false)).toEqual([[0], [1], [2]]);
     expect(spreadsFor(0, true)).toEqual([]);
+  });
+});
+
+describe('Sigil View: safe areas, full-page steps and swipes', () => {
+  const pageSize = { width: 400, height: 600 };
+  const viewport = { width: 400, height: 800 };
+  const rect = { x: 0, y: 0, w: 1, h: 0.25 }; // 400x150 px, a wide top panel
+
+  it('keeps a panel clear of the notch and home indicator, centered in the safe area', () => {
+    const insets = { top: 59, right: 0, bottom: 34, left: 0 };
+    const cam = cameraForRect(rect, pageSize, viewport, 16, 4, insets);
+    const top = 0 * cam.scale + cam.translateY;
+    const bottom = 150 * cam.scale + cam.translateY;
+    expect(top).toBeGreaterThanOrEqual(59);
+    expect(bottom).toBeLessThanOrEqual(800 - 34);
+    expect((top + bottom) / 2).toBeCloseTo(59 + (800 - 59 - 34) / 2);
+    // No insets: identical to the original framing.
+    expect(cameraForRect(rect, pageSize, viewport, 16, 4, { top: 0, right: 0, bottom: 0, left: 0 })).toEqual(cameraForRect(rect, pageSize, viewport, 16, 4));
+  });
+
+  it('shrinks a panel that would otherwise run under the insets', () => {
+    const tall = { x: 0, y: 0, w: 0.5, h: 1 }; // 200x600: height-limited
+    const plain = cameraForRect(tall, pageSize, viewport, 16);
+    const inset = cameraForRect(tall, pageSize, viewport, 16, 4, { top: 59, right: 0, bottom: 34, left: 0 });
+    expect(inset.scale).toBeCloseTo((800 - 59 - 34 - 32) / 600);
+    expect(inset.scale).toBeLessThan(plain.scale);
+  });
+
+  const pages = [{ panels: [{}, {}, {}] }, { panels: [] }, { panels: [{}, {}] }] as unknown as Page[];
+
+  it('full-page mode steps a page at a time and counts the whole page as seen', () => {
+    expect(sigilStep(pages, { page: 0, panel: 0 }, 1, true)).toEqual({ page: 1, panel: 0 });
+    expect(sigilStep(pages, { page: 1, panel: 0 }, 1, true)).toEqual({ page: 2, panel: 1 });
+    expect(sigilStep(pages, { page: 2, panel: 0 }, 1, true)).toBeNull();
+    expect(sigilStep(pages, { page: 2, panel: 1 }, -1, true)).toEqual({ page: 1, panel: 0 });
+    expect(sigilStep(pages, { page: 1, panel: 0 }, -1, true)).toEqual({ page: 0, panel: 2 });
+    expect(sigilStep(pages, { page: 0, panel: 2 }, -1, true)).toBeNull();
+  });
+
+  it('panel mode still steps panel by panel', () => {
+    expect(sigilStep(pages, { page: 0, panel: 0 }, 1, false)).toEqual({ page: 0, panel: 1 });
+    expect(sigilStep(pages, { page: 0, panel: 2 }, 1, false)).toEqual({ page: 1, panel: 0 });
+    expect(sigilStep(pages, { page: 1, panel: 0 }, -1, false)).toEqual({ page: 0, panel: 2 });
+  });
+
+  it('swipes turn in reading direction; short or vertical drags are taps', () => {
+    expect(swipeAction(-80, 5, 'ltr')).toBe('next');
+    expect(swipeAction(80, 5, 'ltr')).toBe('prev');
+    expect(swipeAction(80, 5, 'rtl')).toBe('next');
+    expect(swipeAction(-80, 5, 'rtl')).toBe('prev');
+    expect(swipeAction(-20, 0, 'ltr')).toBeNull();
+    expect(swipeAction(-60, 80, 'ltr')).toBeNull();
   });
 });
