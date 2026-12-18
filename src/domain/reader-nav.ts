@@ -12,6 +12,8 @@ export type KeyInput = {
   shift?: boolean;
   /** Ctrl, Cmd or Alt held: leave the key to the browser or OS. */
   modifier?: boolean;
+  /** Focus is on a button or link: Space and Enter activate it, not the reader. */
+  onControl?: boolean;
   mode: ReadingMode;
   direction: ReadingDirection;
 };
@@ -22,8 +24,9 @@ export type KeyInput = {
  * with the left arrow, like turning a printed manga). In Scroll mode the
  * up/down arrows keep their native line-by-line scrolling.
  */
-export function keyAction({ key, shift = false, modifier = false, mode, direction }: KeyInput): NavAction | null {
+export function keyAction({ key, shift = false, modifier = false, onControl = false, mode, direction }: KeyInput): NavAction | null {
   if (modifier) return null;
+  if (onControl && (key === ' ' || key === 'Spacebar' || key === 'Enter')) return null;
   const rtl = direction === 'rtl';
   switch (key) {
     case 'ArrowRight':

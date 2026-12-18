@@ -68,6 +68,14 @@ describe('keyAction', () => {
     expect(keyAction({ key: 'ArrowUp', ...ltr })).toBe('prev');
   });
 
+  it('leaves Space and Enter to a focused button or link (PR #3 review), but still turns with arrows', () => {
+    expect(keyAction({ key: ' ', onControl: true, ...ltr })).toBeNull();
+    expect(keyAction({ key: ' ', shift: true, onControl: true, ...ltr })).toBeNull();
+    expect(keyAction({ key: 'Enter', onControl: true, ...ltr })).toBeNull();
+    expect(keyAction({ key: 'ArrowRight', onControl: true, ...ltr })).toBe('next');
+    expect(keyAction({ key: 'Escape', onControl: true, ...ltr })).toBe('close');
+  });
+
   it('closes with Escape, toggles the menu with M, and ignores modified keys', () => {
     expect(keyAction({ key: 'Escape', ...ltr })).toBe('close');
     expect(keyAction({ key: 'm', ...ltr })).toBe('menu');

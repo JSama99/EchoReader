@@ -1,5 +1,5 @@
 import { LinearGradient } from 'expo-linear-gradient';
-import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
+import { Redirect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
@@ -224,6 +224,9 @@ function ReaderView({
   const toggleFullPage = () => {
     // Back from the whole page to its first panel, so reading resumes in order.
     if (fullPage) setStep((s) => ({ page: s.page, panel: 0 }));
+    // Showing the whole page counts as reading it to its last panel (as in Pages
+    // mode), so finishing the chapter and fragments on later panels still register.
+    else if (page) report({ page: step.page, panel: Math.max(0, page.panels.length - 1) });
     setFullPage((f) => !f);
   };
   // Opened from a link (web) there is nothing to go back to: go to the series or Library.
@@ -246,23 +249,26 @@ function ReaderView({
   };
 
   // Keyboard (web and desktop): arrows, space, page keys, Home/End, Esc, M.
+  // Only while this screen is in front: the Fragment screen covers a still-mounted reader.
+  const focused = useIsFocused();
   const latestAct = useRef(act);
   useEffect(() => {
     latestAct.current = act;
   });
   useEffect(() => {
-    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    if (Platform.OS !== 'web' || typeof window === 'undefined' || !focused) return;
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
-      const a = keyAction({ key: e.key, shift: e.shiftKey, modifier: e.metaKey || e.ctrlKey || e.altKey, mode, direction });
+      const onControl = !!el?.closest?.('button, a[href], [role="button"], [role="link"], [role="checkbox"], [role="switch"], [role="tab"], [role="menuitem"]');
+      const a = keyAction({ key: e.key, shift: e.shiftKey, modifier: e.metaKey || e.ctrlKey || e.altKey, onControl, mode, direction });
       if (!a) return;
       e.preventDefault();
       latestAct.current(a);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [mode, direction]);
+  }, [mode, direction, focused]);
   const ink = state.readerTheme === 'light' ? color.soot : color.bone;
   const endCard = full ? <ChapterEnd chapter={chapter} series={series} caps={caps} local={local} onClose={close} /> : undefined;
   const fade = reduceMotion ? {} : { entering: FadeIn.duration(160), exiting: FadeOut.duration(160) };

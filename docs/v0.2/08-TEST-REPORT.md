@@ -20,7 +20,7 @@
 
 Baseline before changes: 57/57 (tag `v0.1.0`).
 
-**Reader and Sigil View pass, v0.2.1 (2026-12-18):** 174 Jest tests pass (26 new: `reader-nav-test` for up-next, the keyboard map, seeking and screen-reader labels; Sigil safe-area framing, full-page steps and swipes in `domain-test`; alt-text validation and catalog mapping in `catalog-test`).
+**Reader and Sigil View pass, v0.2.1 (2026-12-18):** 175 Jest tests pass (27 new: `reader-nav-test` for up-next, the keyboard map, seeking and screen-reader labels; Sigil safe-area framing, full-page steps and swipes in `domain-test`; alt-text validation and catalog mapping in `catalog-test`).
 
 Sigil View bugs found and fixed (each reproduced on the old build first):
 - *Full-page mode stepped invisible panels.* With PAGE on, Next moved Panel 1/6 → 2/6 while the screen stayed on the same page, so a page took up to six taps. Full-page mode now steps a page at a time and counts the page as seen (like Pages mode); leaving it returns to that page's first panel.
@@ -38,6 +38,7 @@ All modes:
 - *Controls fade* in and out (off with Reduce Motion).
 - *Alt text.* Optional `alt` on manifest pages and panels feeds every reader's accessibility labels (see `docs/CONTENT.md`).
 - *Web fixes found during QA:* returning from the Fragment screen reset Pages to page 1 and could drop the Scroll position (a hidden reader reported scroll offset 0); fixed by ignoring zero-size layout and scroll events. Close / Esc did nothing when the reader was opened from a link; it now goes to the series (or Library).
+- *PR #3 review fixes (Codex), each reproduced in the browser:* switching to full page now records the whole page as read, so opening the last page in full and pressing Next marks the chapter finished (it previously reached the end sheet with the chapter unfinished); reading keys are ignored while the Fragment screen covers the reader (the hidden reader used to keep turning); Space and Enter on a focused button or link activate it instead of turning the page (keyboard users can press "Read Chapter One").
 - Dependencies: `npm audit fix` (cross-spawn advisory). Only test tooling changed; app runtime packages are unchanged. Remaining advisories (css-what, glob) are in build tooling and need breaking upgrades.
 
 Browser QA (Chrome 430×900, exported web build, zero console errors): Sigil: page crossing frames at 0/60/140/260/600 ms (no flash), full page 2 → 3 → 4 → back to panel 1, swipe, edge taps, ←/→, End, end sheet → "Read Chapter One", Esc, Home. Pages: arrows, scrubber tap to page 7 and drag bubble to page 12, End, Fragment I and back (stays on page 14), end card "Coming soon: Chapter Two", Home. Scroll: Space / Shift+Space, scrubber to page 11, End, end card, Home to top, Esc from a direct link → series page. Not verifiable here: iOS haptics and VoiceOver; check on the next TestFlight build.
