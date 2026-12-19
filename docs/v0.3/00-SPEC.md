@@ -21,7 +21,7 @@ Consequences for the code:
 | # | Feature | Status | Notes |
 |---|---|---|---|
 | 1 | **Automatic panels on imported comics** (Sigil View on any comic) | **Built** (this release) | `docs/v0.3/01-PANEL-DETECTION.md` |
-| 2 | **Free Komga / Kavita / OPDS connections** | Next (v0.3 part 2) | Browse a server's library and download into the Library. Reuses the hardened importer. |
+| 2 | **Free Komga / Kavita / OPDS connections** | **Built** (PR #5) | `docs/v0.3/02-SERVERS.md`. Browse a server's library and download into the Library. Reuses the hardened importer. |
 | 3 | **Continue-reading Home Screen widget** | Planned | Needs a native iOS WidgetKit target and a shared data container; must be built and checked in Xcode on a Mac. |
 | 4 | **AniList / MyAnimeList tracking** | Planned, needs you | Needs a registered OAuth client id for each service (yours to create). |
 | 5 | **Free cross-device sync** | Planned, needs backend | The Supabase backend in `supabase/` is not deployed. Reading state already carries timestamps for merging (`currentAt`). |

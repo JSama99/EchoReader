@@ -12,6 +12,7 @@ import { queued } from '@/services/analytics';
 import { commerce } from '@/services/commerce';
 import { accountsStatus } from '@/services/identity';
 import { deleteAllPublicationFiles } from '@/services/page-store';
+import { deleteConnections } from '@/services/secrets';
 import { useEmbers, useFragments } from '@/state/derived';
 import { useDispatch, useReader } from '@/state/store';
 import { color, radius } from '@/theme/tokens';
@@ -40,6 +41,7 @@ export default function Profile() {
 
   const erase = async () => {
     await deleteAllPublicationFiles();
+    await deleteConnections(s.servers.map((x) => x.id));
     dispatch({ type: 'eraseAll' });
     router.replace('/onboarding');
   };

@@ -58,6 +58,9 @@ function Navigator() {
       <Stack.Screen name="publication/[id]" options={{ animation: 'slide_from_right' }} />
       <Stack.Screen name="thread/[key]" options={{ animation: 'slide_from_right' }} />
       <Stack.Screen name="downloads" options={{ animation: 'slide_from_right' }} />
+      <Stack.Screen name="servers/index" options={{ animation: 'slide_from_right' }} />
+      <Stack.Screen name="servers/add" options={{ animation: 'slide_from_right' }} />
+      <Stack.Screen name="servers/[id]" options={{ animation: 'slide_from_right' }} />
       <Stack.Screen name="onboarding" options={{ animation: 'fade', gestureEnabled: false }} />
       <Stack.Screen name="editions/[chapterId]" options={{ animation: 'slide_from_bottom' }} />
       <Stack.Screen name="fragment/[id]" options={{ presentation: 'fullScreenModal', animation: 'fade' }} />

@@ -20,6 +20,8 @@ src/
     reader-nav.ts    keyboard map, progress-bar seeking
     up-next.ts       what to offer after a chapter (read / unlock / soon)
     a11y.ts          screen-reader labels from publisher alt text
+    opds/            Komga / Kavita / OPDS: address + credential rules, feed parser,
+                     bounded download client (v0.3)
     panels/          automatic panel detection for imported comics: PNG→luma
                      decoder, skew correction, XY-cut detector (v0.3)
     spoilers.ts, fragments.ts, position.ts, reading-mode.ts, fit.ts,
@@ -81,3 +83,7 @@ Imported comics declare only `standard`, so they never show Flame Sigil features
 ## Verification
 
 `npm run verify` = TypeScript, Jest (domain, state, catalog, manifests, import security, server parity), ESLint, manifest freshness, and Postgres security tests (`scripts/test-db.mjs`).
+
+## Server connections (v0.3)
+
+Saved servers keep only display data in app state; the address and password live in secure storage (`src/services/secrets.ts`). Credentials are sent only to the saved server's origin and plain http is limited to local networks. Downloaded books enter the normal import pipeline. Details and the threat table: `docs/v0.3/02-SERVERS.md`.
