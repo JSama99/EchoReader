@@ -91,6 +91,7 @@ export function SettingsSheet({
   echoEnabled,
   onEcho,
   seriesTitle,
+  panels,
   onClose,
 }: {
   modes: ReadingMode[];
@@ -110,6 +111,8 @@ export function SettingsSheet({
   echoEnabled: boolean;
   onEcho: (v: boolean) => void;
   seriesTitle: string;
+  /** Automatic panel detection, for imported comics only. */
+  panels?: { enabled: boolean; status: string; onToggle: (v: boolean) => void; onRescan: () => void; canRescan: boolean };
   onClose: () => void;
 }) {
   return (
@@ -201,6 +204,20 @@ export function SettingsSheet({
         {echoAvailable && (
           <SettingRow label="Echo Layer glyphs" sub="Spoiler-safe to your position">
             <Toggle label="Echo Layer glyphs" value={echoEnabled} onChange={onEcho} tone="glyph" />
+          </SettingRow>
+        )}
+        {panels && (
+          <SettingRow label="Detect panels" sub={panels.status || 'Finds panels on this device so Sigil View works on your comics'}>
+            <Toggle label="Detect panels" value={panels.enabled} onChange={panels.onToggle} />
+          </SettingRow>
+        )}
+        {panels?.canRescan && (
+          <SettingRow label="Scan this comic again" sub="Use after changing the comic's pages or if panels look wrong">
+            <Pressable accessibilityRole="button" onPress={panels.onRescan} hitSlop={10}>
+              <T v="bodyStrong" style={{ color: color.ember }}>
+                Rescan
+              </T>
+            </Pressable>
           </SettingRow>
         )}
         <SettingRow label={`Remember for ${seriesTitle} only`} sub="Other titles keep their own settings" last>

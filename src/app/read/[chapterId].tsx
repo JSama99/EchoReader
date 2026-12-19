@@ -7,10 +7,10 @@ import Animated, { FadeIn, FadeOut, useReducedMotion } from 'react-native-reanim
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { fragments, getChapter, getSeries } from '@/content/catalog';
-import { has, IMPORTED_CAPABILITIES, modesFor, supportedMode } from '@/domain/capabilities';
+import { has, modesFor, supportedMode } from '@/domain/capabilities';
 import { canOpen, canReadFully, readablePageCount } from '@/domain/commerce/access';
 import { newlyFound } from '@/domain/fragments';
-import { chapterFromLocal, isLocalKey, localIdOf, chapterName } from '@/domain/library';
+import { capabilitiesForLocal, chapterFromLocal, isLocalKey, localIdOf, chapterName, scanStatus, type ScanProgress } from '@/domain/library';
 import { resolveMode } from '@/domain/reading-mode';
 import { keyAction, type NavAction } from '@/domain/reader-nav';
 import { chapterProgress, sigilStep, type Step } from '@/domain/sigil';
@@ -25,6 +25,7 @@ import { SigilReader } from '@/reader/sigil-reader';
 import { track } from '@/services/analytics';
 import { releasePages, resolvePages } from '@/services/page-store';
 import { furthestOf, useAccess, useCatalogVersion, useNow } from '@/state/derived';
+import { usePanelScan } from '@/state/panel-scan';
 import { useDispatch, useReader } from '@/state/store';
 import { color, radius } from '@/theme/tokens';
 import { Back, Bookmark, Settings } from '@/ui/icons';
@@ -54,6 +55,10 @@ export default function Reader() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pub?.id]);
 
+  // Find panels in the background so Sigil View can work on the reader's own comics.
+  const srcs = pub && uris ? pub.pages.map((p) => uris[p.file]) : [];
+  const scan = usePanelScan(pub?.id, srcs, state.current[id]?.page ?? 0);
+
   if (local) {
     if (!pub) return <Redirect href="/library" />;
     if (!uris) return <View style={{ flex: 1, backgroundColor: color.black }} />;
@@ -65,11 +70,23 @@ export default function Reader() {
       tagline: '',
       direction: pub.direction,
       defaultMode: 'pages',
-      capabilities: [...IMPORTED_CAPABILITIES],
+      capabilities: capabilitiesForLocal(pub, state.autoPanels),
       chapterIds: [chapter.id],
       status: 'live',
     };
-    return <ReaderView chapter={chapter} series={series} direction={pub.direction} caps={series.capabilities} readable={chapter.pages.length} full format={pub.format} local />;
+    return (
+      <ReaderView
+        chapter={chapter}
+        series={series}
+        direction={pub.direction}
+        caps={series.capabilities}
+        readable={chapter.pages.length}
+        full
+        format={pub.format}
+        local
+        scan={scan}
+      />
+    );
   }
 
   return <CatalogReader id={id} />;
@@ -103,6 +120,7 @@ function ReaderView({
   full,
   format,
   local = false,
+  scan,
 }: {
   chapter: Chapter;
   series: Series;
@@ -112,6 +130,8 @@ function ReaderView({
   full: boolean;
   format?: string;
   local?: boolean;
+  /** Automatic panel detection progress (imported comics only). */
+  scan?: ScanProgress;
 }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -444,6 +464,17 @@ function ReaderView({
           echoEnabled={state.echoEnabled}
           onEcho={(v) => dispatch({ type: 'set', patch: { echoEnabled: v } })}
           seriesTitle={series.title}
+          panels={
+            local
+              ? {
+                  enabled: state.autoPanels,
+                  status: scanStatus(scan ?? { scanned: 0, total: 0, withPanels: 0 }, state.autoPanels),
+                  onToggle: (v) => dispatch({ type: 'set', patch: { autoPanels: v } }),
+                  onRescan: () => dispatch({ type: 'rescanPanels', id: localIdOf(chapter.id) }),
+                  canRescan: state.autoPanels && !!scan && scan.scanned >= scan.total,
+                }
+              : undefined
+          }
           onClose={() => setSettings(false)}
         />
       )}

@@ -1,4 +1,6 @@
-import type { Chapter, Page, Position, ReadingDirection } from './types';
+import { IMPORTED_CAPABILITIES } from './capabilities';
+import { PANEL_ALGO_VERSION } from './panels/detect';
+import type { Capability, Chapter, NormRect, Page, Position, ReadingDirection } from './types';
 
 /**
  * Personal library: comics the reader imported from their own device. Files
@@ -7,7 +9,18 @@ import type { Chapter, Page, Position, ReadingDirection } from './types';
 
 export type ImportFormat = 'cbz' | 'pdf' | 'images';
 
-export type LocalPage = { id: string; file: string; width: number; height: number };
+export type LocalPage = {
+  id: string;
+  file: string;
+  width: number;
+  height: number;
+  /**
+   * Panels found by automatic detection, in reading order. `undefined` means
+   * not scanned yet; `[]` means scanned and none found (Sigil View then steps
+   * through the whole page).
+   */
+  panels?: NormRect[];
+};
 
 export type LocalPublication = {
   id: string;
@@ -21,6 +34,8 @@ export type LocalPublication = {
   direction: ReadingDirection;
   pages: LocalPage[];
   coverPage: number;
+  /** Version of the detection algorithm that produced the pages' panels. */
+  panelsV?: number;
 };
 
 export type Collection = { id: string; name: string; createdAt: string; itemKeys: string[] };
@@ -32,13 +47,14 @@ export const localIdOf = (key: string) => key.slice('local:'.length);
 
 /** Adapt an imported comic to the reader's chapter shape. */
 export function chapterFromLocal(pub: LocalPublication, resolve: (file: string) => string): Chapter {
+  const current = pub.panelsV === PANEL_ALGO_VERSION;
   const pages: Page[] = pub.pages.map((p, i) => ({
     id: `${pub.id}:${p.id}`,
     src: resolve(p.file),
     label: String(i + 1),
     width: p.width,
     height: p.height,
-    panels: [],
+    panels: (current ? (p.panels ?? []) : []).map((rect, k) => ({ id: `${pub.id}:${p.id}:s${k}`, rect })),
     glyphs: [],
   }));
   return {
@@ -103,4 +119,42 @@ export function buildShelves(items: ShelfItem[], collections: Collection[]): She
 /** "Chapter One · Signal Lost", or just "Prologue" when label and title match. */
 export function chapterName(c: { label?: string; title: string }): string {
   return c.label && c.label !== c.title ? `${c.label} · ${c.title}` : c.title;
+}
+
+// ── Automatic panels ────────────────────────────────────────────────────────
+
+/** Has this page been scanned by the current algorithm? */
+export const isScanned = (pub: LocalPublication, index: number): boolean =>
+  pub.panelsV === PANEL_ALGO_VERSION && pub.pages[index]?.panels !== undefined;
+
+export type ScanProgress = { scanned: number; total: number; withPanels: number };
+
+export function scanProgress(pub: LocalPublication): ScanProgress {
+  let scanned = 0;
+  let withPanels = 0;
+  for (let i = 0; i < pub.pages.length; i++) {
+    if (!isScanned(pub, i)) continue;
+    scanned++;
+    if ((pub.pages[i].panels?.length ?? 0) > 0) withPanels++;
+  }
+  return { scanned, total: pub.pages.length, withPanels };
+}
+
+/**
+ * Capabilities of an imported comic. Plain reading always; Sigil View joins
+ * once automatic detection has found panels (and only if the reader allows it).
+ */
+export function capabilitiesForLocal(pub: LocalPublication, autoPanels: boolean): Capability[] {
+  const caps: Capability[] = [...IMPORTED_CAPABILITIES];
+  if (autoPanels && scanProgress(pub).withPanels > 0) caps.push('sigil');
+  return caps;
+}
+
+/** One line for the reader's settings: what automatic detection is doing for this comic. */
+export function scanStatus(p: ScanProgress, enabled: boolean): string {
+  if (!enabled) return 'Off. Sigil View needs panels, so it is hidden for imported comics.';
+  if (p.total === 0) return '';
+  if (p.scanned < p.total) return `Scanning pages… ${p.scanned} of ${p.total}`;
+  if (p.withPanels === 0) return 'No clear panels found. This comic reads whole pages.';
+  return `Panels found on ${p.withPanels} of ${p.total} pages. Other pages show whole.`;
 }
