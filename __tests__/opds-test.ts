@@ -39,6 +39,15 @@ describe('checkServerUrl', () => {
     expect(checkServerUrl('not a url')).toMatchObject({ ok: false });
   });
 
+  it('keeps a meaningful trailing slash so relative feed links resolve inside the catalog folder', () => {
+    const r = checkServerUrl('http://nas/opds/');
+    expect(r).toEqual({ ok: true, url: 'http://nas/opds/', secure: false });
+    expect(r.ok && resolveLink('books', r.url)).toBe('http://nas/opds/books');
+    expect(checkServerUrl('http://nas/opds')).toMatchObject({ url: 'http://nas/opds' });
+    expect(checkServerUrl('https://a.example.com/')).toMatchObject({ url: 'https://a.example.com' });
+    expect(checkServerUrl('https://a.example.com/?x=1')).toMatchObject({ url: 'https://a.example.com/?x=1' });
+  });
+
   it('explains the https rule in plain words', () => {
     const r = checkServerUrl('http://comics.example.com');
     expect(!r.ok && r.reason).toMatch(/https/);
@@ -373,6 +382,67 @@ describe('loadFeed', () => {
     }
   });
 
+  // A server that sends headers, then never sends the body.
+  const stalled = (headers: Record<string, string> = {}): HttpResponse => ({
+    status: 200,
+    headers: { get: (k) => headers[k.toLowerCase()] ?? null },
+    text: () => new Promise(() => {}),
+    arrayBuffer: () => new Promise(() => {}),
+    body: { getReader: () => ({ read: () => new Promise(() => {}), cancel: async () => {} }) },
+  });
+
+  it('times out a server that stalls after sending headers', async () => {
+    jest.useFakeTimers();
+    try {
+      const p = loadFeed(CONN, CONN.url, async () => stalled());
+      const assertion = expect(p).rejects.toMatchObject({ code: 'unreachable' });
+      await jest.advanceTimersByTimeAsync(21_000);
+      await assertion;
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('cancels a feed whose body is stalled', async () => {
+    const ctl = new AbortController();
+    const p = loadFeed(CONN, CONN.url, async () => stalled(), ctl.signal);
+    await Promise.resolve();
+    ctl.abort();
+    await expect(p).rejects.toMatchObject({ code: 'cancelled' });
+  });
+
+  it('stops reading a feed at 4 MB even without Content-Length (and cancels the stream)', async () => {
+    let reads = 0;
+    let cancelled = false;
+    const chunk = new Uint8Array(256 * 1024).fill(32);
+    const endless: HttpResponse = {
+      status: 200,
+      headers: { get: () => null },
+      text: async () => {
+        throw new Error('must not buffer the whole body');
+      },
+      arrayBuffer: async () => {
+        throw new Error('must not buffer the whole body');
+      },
+      body: {
+        getReader: () => ({
+          read: async () => (reads++, { done: false, value: chunk }),
+          cancel: async () => {
+            cancelled = true;
+          },
+        }),
+      },
+    };
+    await expect(loadFeed(CONN, CONN.url, async () => endless)).rejects.toMatchObject({ code: 'too-large' });
+    expect(reads).toBeLessThanOrEqual(17);
+    expect(cancelled).toBe(true);
+  });
+
+  it('reads a streamed feed body normally', async () => {
+    const f = await loadFeed(CONN, CONN.url, async () => res(200, KOMGA_ROOT, {}, 64));
+    expect(f.entries).toHaveLength(2);
+  });
+
   it('testConnection opens the root catalog', async () => {
     expect((await testConnection(CONN, async () => res(200, KOMGA_ROOT))).title).toBe('Komga OPDS catalog');
   });
@@ -415,6 +485,29 @@ describe('downloadFile', () => {
     const ctl = new AbortController();
     const p = downloadFile(CONN, url, async () => res(200, bytes, { 'content-length': '1000' }, 100), { maxBytes: 5000, signal: ctl.signal, onProgress: (n) => n >= 300 && ctl.abort() });
     await expect(p).rejects.toMatchObject({ code: 'cancelled' });
+  });
+
+  it('cancel interrupts a download whose read is stalled', async () => {
+    const ctl = new AbortController();
+    let cancelled = false;
+    let reads = 0;
+    const r: HttpResponse = {
+      status: 200,
+      headers: { get: (k) => (k === 'content-length' ? '1000' : null) },
+      text: async () => '',
+      arrayBuffer: async () => new ArrayBuffer(0),
+      body: {
+        getReader: () => ({
+          read: () => (reads++ === 0 ? Promise.resolve({ done: false, value: new Uint8Array(100) }) : new Promise(() => {})),
+          cancel: async () => {
+            cancelled = true;
+          },
+        }),
+      },
+    };
+    const p = downloadFile(CONN, url, async () => r, { maxBytes: 5000, signal: ctl.signal, onProgress: () => setTimeout(() => ctl.abort(), 5) });
+    await expect(p).rejects.toMatchObject({ code: 'cancelled' });
+    expect(cancelled).toBe(true);
   });
 
   it('refuses unsafe URLs and maps HTTP errors', async () => {

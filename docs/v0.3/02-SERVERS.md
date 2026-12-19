@@ -37,7 +37,7 @@ The credential rules live in `src/domain/opds/url.ts` and `auth.ts` (pure, teste
 | Secrets in app state, backups, logs | State holds only name, kind, host:port, and `auth: none/basic`. The full address (a Kavita key lives in the path) and the password live in the iOS Keychain / Android Keystore (`expo-secure-store`, after-first-unlock, this device only). Route parameters carry a short in-memory token, never a URL. |
 | Hostile feeds | Feed text ≤ 4 MB, ≤ 500 entries, capped string lengths; XML entity expansion limited by the parser. Tested with an entity bomb. |
 | Hostile or huge downloads | Size cap (400 MB, same as the importer) checked from `Content-Length` and again while streaming (servers can lie or omit it); connection closed early is detected; cancel works mid-download. |
-| Hung servers | 20 s feed timeout; cancellable downloads. |
+| Hung servers | 20 s feed timeout covering headers **and** body; cancel interrupts even a stalled read. Feed bodies are read as a stream and stopped at 4 MB whether or not the server sends `Content-Length`. |
 | Erase everything | Also deletes every saved server secret. |
 
 Native config (`app.json`): iOS `NSAllowsLocalNetworking` plus a plain-language
@@ -71,7 +71,7 @@ limitation.
 
 ## Verification
 
-- Unit: `__tests__/opds-test.ts` (44) and `__tests__/servers-state-test.ts` (14): address rules, hostile links, credential scoping, Komga/Kavita-style Atom, OPDS 2 JSON, entity bomb, HTTP error mapping, timeout, cancel, oversized/lying/truncated downloads, reducers, migration, stored-blob validation.
+- Unit: `__tests__/opds-test.ts` (50) and `__tests__/servers-state-test.ts` (14): address rules, hostile links, credential scoping, Komga/Kavita-style Atom, OPDS 2 JSON, entity bomb, HTTP error mapping, timeout, cancel, oversized/lying/truncated downloads, reducers, migration, stored-blob validation.
 - Browser end to end (Chromium against a mock Komga-style server with CORS and Basic auth): public http refused before any request; wrong password reported; save; open sub-catalog; unsafe link hidden; CBR labelled; load more; download; "Open in library"; downloaded comic opens and panels are found on every page; saved state contains no password or address; no console errors beyond the deliberate 401.
 - **Not verified here:** a real Komga or Kavita instance, iOS Keychain behaviour, and the iOS local-network permission prompt. Those need the TestFlight build. Please test with your own server and report anything unexpected.
 

@@ -31,75 +31,79 @@ function failFor(status: number): OpdsError | null {
   return new OpdsError('server', String(status));
 }
 
-/** Run a request, mapping thrown errors to OpdsError. `signal` is the caller's cancel. */
-async function request(http: HttpFetch, url: string, headers: Record<string, string>, signal?: AbortSignal, timeoutMs?: number): Promise<HttpResponse> {
+/**
+ * One request scope: the caller's cancel and the timeout stay armed until the
+ * body has been fully read (or reading failed), not just until headers arrive.
+ * A server that sends headers and then stalls is still timed out or cancelled.
+ */
+type Scope = { signal: AbortSignal; aborted: Promise<never>; cancelled: () => boolean; done: () => void };
+
+function openScope(signal: AbortSignal | undefined, timeoutMs?: number): Scope {
   const ctl = new AbortController();
-  const onAbort = () => ctl.abort();
+  let byCaller = false;
+  let fail: (e: OpdsError) => void = () => {};
+  const aborted = new Promise<never>((_r, reject) => {
+    fail = reject;
+  });
+  aborted.catch(() => {}); // only observed when raced
+  const abort = (fromCaller: boolean) => {
+    if (ctl.signal.aborted) return;
+    byCaller = fromCaller;
+    ctl.abort();
+    fail(fromCaller ? new OpdsError('cancelled') : new OpdsError('unreachable', 'timed out'));
+  };
+  const onAbort = () => abort(true);
   signal?.addEventListener('abort', onAbort);
-  if (signal?.aborted) ctl.abort();
-  const timer = timeoutMs ? setTimeout(() => ctl.abort(), timeoutMs) : undefined;
-  try {
-    const res = await http(url, { headers, signal: ctl.signal });
-    const bad = failFor(res.status);
-    if (bad) throw bad;
-    return res;
-  } catch (e) {
-    if (e instanceof OpdsError) throw e;
-    if (signal?.aborted) throw new OpdsError('cancelled');
-    throw new OpdsError('unreachable', e instanceof Error ? e.message : String(e));
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener('abort', onAbort);
-  }
+  if (signal?.aborted) abort(true);
+  const timer = timeoutMs ? setTimeout(() => abort(false), timeoutMs) : undefined;
+  return {
+    signal: ctl.signal,
+    aborted,
+    cancelled: () => byCaller,
+    done: () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    },
+  };
 }
 
-/** Fetch and parse one catalog page. */
-export async function loadFeed(conn: Connection, url: string, http: HttpFetch, signal?: AbortSignal): Promise<Feed> {
-  const target = resolveLink(url, conn.url);
-  if (!target) throw new OpdsError('blocked', url);
-  const res = await request(http, target, requestHeaders(conn.url, conn.creds, target), signal, FEED_TIMEOUT_MS);
-  const declared = Number(res.headers.get('content-length'));
-  if (Number.isFinite(declared) && declared > MAX_FEED_BYTES) throw new OpdsError('too-large', `${declared} bytes`);
-  let body: string;
-  try {
-    body = await res.text();
-  } catch (e) {
-    if (signal?.aborted) throw new OpdsError('cancelled');
-    throw new OpdsError('unreachable', e instanceof Error ? e.message : String(e));
-  }
-  return parseFeed(body, target);
+function mapError(e: unknown, scope: Scope): OpdsError {
+  if (e instanceof OpdsError) return e;
+  if (scope.cancelled()) return new OpdsError('cancelled');
+  if (scope.signal.aborted) return new OpdsError('unreachable', 'timed out');
+  return new OpdsError('unreachable', e instanceof Error ? e.message : String(e));
 }
 
-/** Open the server's root catalog: the "Test connection" step. */
-export const testConnection = (conn: Connection, http: HttpFetch, signal?: AbortSignal): Promise<Feed> => loadFeed(conn, conn.url, http, signal);
+async function send(http: HttpFetch, url: string, headers: Record<string, string>, scope: Scope): Promise<HttpResponse> {
+  const res = await Promise.race([http(url, { headers, signal: scope.signal }), scope.aborted]);
+  const bad = failFor(res.status);
+  if (bad) {
+    await res.body?.getReader().cancel?.().catch(() => {});
+    throw bad;
+  }
+  return res;
+}
 
 /**
- * Download a file into memory, enforcing `maxBytes` both up front (from
- * Content-Length) and while streaming (servers can lie or omit it).
+ * Read a body with a hard byte cap, checked from Content-Length up front and
+ * again on every chunk (servers can omit or understate it). Each read races the
+ * scope's abort, so a stalled stream is interrupted at once.
  */
-export async function downloadFile(
-  conn: Connection,
-  href: string,
-  http: HttpFetch,
-  opts: { maxBytes: number; onProgress?: (received: number, total: number) => void; signal?: AbortSignal },
-): Promise<Uint8Array> {
-  const target = resolveLink(href, conn.url);
-  if (!target) throw new OpdsError('blocked', href);
-  const res = await request(http, target, mediaHeaders(conn.url, conn.creds, target), opts.signal);
-
-  const declaredRaw = res.headers.get('content-length');
-  const declared = declaredRaw === null ? 0 : Number(declaredRaw);
-  if (Number.isFinite(declared) && declared > opts.maxBytes) {
-    await res.body?.getReader().cancel?.();
+async function readBounded(res: HttpResponse, maxBytes: number, scope: Scope, onProgress?: (received: number, total: number) => void): Promise<Uint8Array> {
+  const raw = res.headers.get('content-length');
+  const declared = raw === null ? NaN : Number(raw);
+  const reader = res.body?.getReader();
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await reader?.cancel?.().catch(() => {});
     throw new OpdsError('too-large', `${declared} bytes`);
   }
   const total = Number.isFinite(declared) ? declared : 0;
 
-  const reader = res.body?.getReader();
   if (!reader) {
-    const buf = new Uint8Array(await res.arrayBuffer());
-    if (buf.length > opts.maxBytes) throw new OpdsError('too-large', `${buf.length} bytes`);
-    opts.onProgress?.(buf.length, buf.length);
+    // No stream exposed: we can't stop mid-way, but we can still stop waiting.
+    const buf = new Uint8Array(await Promise.race([res.arrayBuffer(), scope.aborted]));
+    if (buf.length > maxBytes) throw new OpdsError('too-large', `${buf.length} bytes`);
+    onProgress?.(buf.length, buf.length);
     return buf;
   }
 
@@ -107,20 +111,18 @@ export async function downloadFile(
   let received = 0;
   try {
     for (;;) {
-      if (opts.signal?.aborted) throw new OpdsError('cancelled');
-      const { done, value } = await reader.read();
+      if (scope.signal.aborted) await scope.aborted; // throws: data arriving fast must not outrun a cancel
+      const { done, value } = await Promise.race([reader.read(), scope.aborted]);
       if (done) break;
       if (!value) continue;
       received += value.length;
-      if (received > opts.maxBytes) throw new OpdsError('too-large', `${received}+ bytes`);
+      if (received > maxBytes) throw new OpdsError('too-large', `${received}+ bytes`);
       chunks.push(value);
-      opts.onProgress?.(received, total);
+      onProgress?.(received, total);
     }
   } catch (e) {
     await reader.cancel?.().catch(() => {});
-    if (e instanceof OpdsError) throw e;
-    if (opts.signal?.aborted) throw new OpdsError('cancelled');
-    throw new OpdsError('unreachable', e instanceof Error ? e.message : String(e));
+    throw e;
   }
   if (total && received < total) throw new OpdsError('unreachable', `connection closed after ${received} of ${total} bytes`);
   const out = new Uint8Array(received);
@@ -130,4 +132,47 @@ export async function downloadFile(
     at += c.length;
   }
   return out;
+}
+
+/** Fetch and parse one catalog page. The 20 s timeout and the size cap cover the body too. */
+export async function loadFeed(conn: Connection, url: string, http: HttpFetch, signal?: AbortSignal): Promise<Feed> {
+  const target = resolveLink(url, conn.url);
+  if (!target) throw new OpdsError('blocked', url);
+  const scope = openScope(signal, FEED_TIMEOUT_MS);
+  let body: string;
+  try {
+    const res = await send(http, target, requestHeaders(conn.url, conn.creds, target), scope);
+    body = new TextDecoder().decode(await readBounded(res, MAX_FEED_BYTES, scope));
+  } catch (e) {
+    throw mapError(e, scope);
+  } finally {
+    scope.done();
+  }
+  return parseFeed(body, target);
+}
+
+/** Open the server's root catalog: the "Test connection" step. */
+export const testConnection = (conn: Connection, http: HttpFetch, signal?: AbortSignal): Promise<Feed> => loadFeed(conn, conn.url, http, signal);
+
+/**
+ * Download a file into memory, enforcing `maxBytes` both up front (from
+ * Content-Length) and while streaming. Cancel interrupts even a stalled read.
+ */
+export async function downloadFile(
+  conn: Connection,
+  href: string,
+  http: HttpFetch,
+  opts: { maxBytes: number; onProgress?: (received: number, total: number) => void; signal?: AbortSignal },
+): Promise<Uint8Array> {
+  const target = resolveLink(href, conn.url);
+  if (!target) throw new OpdsError('blocked', href);
+  const scope = openScope(opts.signal);
+  try {
+    const res = await send(http, target, mediaHeaders(conn.url, conn.creds, target), scope);
+    return await readBounded(res, opts.maxBytes, scope, opts.onProgress);
+  } catch (e) {
+    throw mapError(e, scope);
+  } finally {
+    scope.done();
+  }
 }

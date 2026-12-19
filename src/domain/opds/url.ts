@@ -60,7 +60,11 @@ function judge(u: URL): UrlCheck {
     return { ok: false, reason: 'This server isn’t on your local network, so it needs https:// to keep your password safe.' };
   }
   u.hash = '';
-  return { ok: true, url: u.toString().replace(/\/+$/, ''), secure: u.protocol === 'https:' };
+  // Keep the path exactly, trailing slash included: for a catalog at `/opds/`
+  // a relative link `books` must resolve to `/opds/books`, not `/books`. Only a
+  // bare root slash is dropped (it changes nothing about resolution).
+  const text = u.toString();
+  return { ok: true, url: u.pathname === '/' && !u.search ? text.slice(0, -1) : text, secure: u.protocol === 'https:' };
 }
 
 /**
@@ -93,9 +97,7 @@ export function resolveLink(href: string, base: string): string | null {
   } catch {
     return null;
   }
-  const checked = judge(u);
-  if (!checked.ok) return null;
-  // judge() trims trailing slashes for display; links keep theirs (paths can be significant).
+  if (!judge(u).ok) return null;
   return u.toString();
 }
 
