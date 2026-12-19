@@ -5,7 +5,7 @@ import type { Bookmark, Collection, HistoryEntry, LocalPublication } from '@/dom
 import { PANEL_ALGO_VERSION } from '@/domain/panels/detect';
 import { maxPosition, START } from '@/domain/position';
 import { award, DEFAULT_RULES, dayKey, emptyRewards, redeem, type RedeemableItem, type RewardLedger } from '@/domain/rewards';
-import type { NormRect, Position, ReadingMode } from '@/domain/types';
+import type { NormRect, Position, ReadingDirection, ReadingMode } from '@/domain/types';
 
 /**
  * Reader state: everything persisted on device. A pure reducer, so every rule
@@ -116,7 +116,7 @@ export type Action =
   | { type: 'removeBookmark'; id: string }
   | { type: 'addPublication'; publication: LocalPublication }
   | { type: 'updatePublication'; id: string; patch: Partial<Pick<LocalPublication, 'title' | 'author' | 'seriesName' | 'number' | 'direction' | 'coverPage'>> }
-  | { type: 'setPanels'; id: string; version: number; pages: Record<string, NormRect[]> }
+  | { type: 'setPanels'; id: string; version: number; direction: ReadingDirection; pages: Record<string, NormRect[]> }
   | { type: 'rescanPanels'; id: string }
   | { type: 'removePublication'; id: string }
   | { type: 'createCollection'; id: string; name: string; now: number }
@@ -128,6 +128,8 @@ export type Action =
   | { type: 'unlockAchievement'; id: string; now: number }
   | { type: 'eraseAll' }
   | { type: 'hydrate'; state: ReaderState };
+
+const clearPanels = (p: LocalPublication): LocalPublication => ({ ...p, panelsV: undefined, pages: p.pages.map((pg) => ({ ...pg, panels: undefined })) });
 
 const toggle = (list: string[], id: string) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
 
@@ -204,11 +206,20 @@ export function reduce(state: ReaderState, action: Action): ReaderState {
       if (state.library.some((p) => p.id === action.publication.id)) return state;
       return { ...state, library: [action.publication, ...state.library] };
     case 'updatePublication':
-      return { ...state, library: state.library.map((p) => (p.id === action.id ? { ...p, ...action.patch } : p)) };
+      return {
+        ...state,
+        library: state.library.map((p) => {
+          if (p.id !== action.id) return p;
+          const next = { ...p, ...action.patch };
+          // Panel order follows reading direction, so a new direction invalidates found panels.
+          return next.direction === p.direction ? next : clearPanels(next);
+        }),
+      };
     case 'setPanels': {
       const pub = state.library.find((p) => p.id === action.id);
       // Results from an older algorithm than the current one are stale: drop them.
-      if (!pub || action.version !== PANEL_ALGO_VERSION) return state;
+      // Late results from an older algorithm, or found under a different reading direction, are stale.
+      if (!pub || action.version !== PANEL_ALGO_VERSION || action.direction !== pub.direction) return state;
       const fresh = pub.panelsV === action.version;
       return {
         ...state,
@@ -228,10 +239,7 @@ export function reduce(state: ReaderState, action: Action): ReaderState {
       };
     }
     case 'rescanPanels':
-      return {
-        ...state,
-        library: state.library.map((p) => (p.id === action.id ? { ...p, panelsV: undefined, pages: p.pages.map((pg) => ({ ...pg, panels: undefined })) } : p)),
-      };
+      return { ...state, library: state.library.map((p) => (p.id === action.id ? clearPanels(p) : p)) };
     case 'removePublication': {
       const key = `local:${action.id}`;
       const { [key]: _f, ...furthest } = state.furthest;

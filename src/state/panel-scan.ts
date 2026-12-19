@@ -39,7 +39,7 @@ export function usePanelScan(pubId: string | undefined, srcs: string[], startPag
       let queued = 0;
       const flush = () => {
         if (queued === 0) return;
-        dispatch({ type: 'setPanels', id: pubId, version: PANEL_ALGO_VERSION, pages: batch });
+        dispatch({ type: 'setPanels', id: pubId, version: PANEL_ALGO_VERSION, direction: p.direction, pages: batch });
         batch = {};
         queued = 0;
       };

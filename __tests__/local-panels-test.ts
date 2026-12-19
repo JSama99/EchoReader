@@ -24,7 +24,7 @@ const withPub = (p = pub()) => reduce(initialState, { type: 'addPublication', pu
 
 describe('setPanels', () => {
   it('stores panels per page and stamps the algorithm version', () => {
-    const s = reduce(withPub(), { type: 'setPanels', id: 'c1', version: PANEL_ALGO_VERSION, pages: { p0001: [r(0), r(0.5)], p0002: [] } });
+    const s = reduce(withPub(), { type: 'setPanels', id: 'c1', version: PANEL_ALGO_VERSION, direction: 'ltr', pages: { p0001: [r(0), r(0.5)], p0002: [] } });
     const p = s.library[0];
     expect(p.panelsV).toBe(PANEL_ALGO_VERSION);
     expect(p.pages[0].panels).toHaveLength(2);
@@ -34,28 +34,28 @@ describe('setPanels', () => {
   });
 
   it('merges later batches without losing earlier results', () => {
-    let s = reduce(withPub(), { type: 'setPanels', id: 'c1', version: PANEL_ALGO_VERSION, pages: { p0001: [r(0)] } });
-    s = reduce(s, { type: 'setPanels', id: 'c1', version: PANEL_ALGO_VERSION, pages: { p0003: [r(0.2)] } });
+    let s = reduce(withPub(), { type: 'setPanels', id: 'c1', version: PANEL_ALGO_VERSION, direction: 'ltr', pages: { p0001: [r(0)] } });
+    s = reduce(s, { type: 'setPanels', id: 'c1', version: PANEL_ALGO_VERSION, direction: 'ltr', pages: { p0003: [r(0.2)] } });
     expect(s.library[0].pages.map((p) => p.panels?.length)).toEqual([1, undefined, 1]);
   });
 
   it('drops results from an older algorithm and rescans results stored by one', () => {
     const old = withPub(pub({ panelsV: PANEL_ALGO_VERSION - 1, pages: pub().pages.map((p) => ({ ...p, panels: [r(0)] })) }));
     expect(isScanned(old.library[0], 0)).toBe(false); // stale: treated as unscanned
-    const stale = reduce(old, { type: 'setPanels', id: 'c1', version: PANEL_ALGO_VERSION - 1, pages: { p0001: [r(0)] } });
+    const stale = reduce(old, { type: 'setPanels', id: 'c1', version: PANEL_ALGO_VERSION - 1, direction: 'ltr', pages: { p0001: [r(0)] } });
     expect(stale).toBe(old); // an old worker's late result is ignored
-    const fresh = reduce(old, { type: 'setPanels', id: 'c1', version: PANEL_ALGO_VERSION, pages: { p0001: [] } });
+    const fresh = reduce(old, { type: 'setPanels', id: 'c1', version: PANEL_ALGO_VERSION, direction: 'ltr', pages: { p0001: [] } });
     expect(fresh.library[0].pages[0].panels).toEqual([]);
     expect(fresh.library[0].pages[1].panels).toBeUndefined(); // old results were cleared, not kept
   });
 
   it('ignores an unknown comic', () => {
     const s = withPub();
-    expect(reduce(s, { type: 'setPanels', id: 'nope', version: PANEL_ALGO_VERSION, pages: {} })).toBe(s);
+    expect(reduce(s, { type: 'setPanels', id: 'nope', version: PANEL_ALGO_VERSION, direction: 'ltr', pages: {} })).toBe(s);
   });
 
   it('rescan clears every page and the version', () => {
-    let s = reduce(withPub(), { type: 'setPanels', id: 'c1', version: PANEL_ALGO_VERSION, pages: { p0001: [r(0)], p0002: [], p0003: [] } });
+    let s = reduce(withPub(), { type: 'setPanels', id: 'c1', version: PANEL_ALGO_VERSION, direction: 'ltr', pages: { p0001: [r(0)], p0002: [], p0003: [] } });
     s = reduce(s, { type: 'rescanPanels', id: 'c1' });
     expect(s.library[0].panelsV).toBeUndefined();
     expect(s.library[0].pages.every((p) => p.panels === undefined)).toBe(true);
@@ -69,17 +69,36 @@ describe('setPanels', () => {
     expect(migrate(legacy).autoPanels).toBe(true);
   });
 
-  it('keeps panels when the comic is edited and removes them with the comic', () => {
-    let s = reduce(withPub(), { type: 'setPanels', id: 'c1', version: PANEL_ALGO_VERSION, pages: { p0001: [r(0)] } });
-    s = reduce(s, { type: 'updatePublication', id: 'c1', patch: { direction: 'rtl' } });
+  it('keeps panels when other details are edited, and removes them with the comic', () => {
+    let s = reduce(withPub(), { type: 'setPanels', id: 'c1', version: PANEL_ALGO_VERSION, direction: 'ltr', pages: { p0001: [r(0)] } });
+    s = reduce(s, { type: 'updatePublication', id: 'c1', patch: { title: 'Renamed', direction: 'ltr', coverPage: 1 } });
     expect(s.library[0].pages[0].panels).toHaveLength(1);
     expect(reduce(s, { type: 'removePublication', id: 'c1' }).library).toEqual([]);
+  });
+
+  it('invalidates found panels when the reading direction changes (panel order follows it)', () => {
+    let s = reduce(withPub(), { type: 'setPanels', id: 'c1', version: PANEL_ALGO_VERSION, direction: 'ltr', pages: { p0001: [r(0), r(0.5)], p0002: [] } });
+    expect(isScanned(s.library[0], 0)).toBe(true);
+    s = reduce(s, { type: 'updatePublication', id: 'c1', patch: { direction: 'rtl' } });
+    expect(s.library[0].direction).toBe('rtl');
+    expect(s.library[0].panelsV).toBeUndefined();
+    expect(s.library[0].pages.every((p) => p.panels === undefined)).toBe(true);
+    expect(isScanned(s.library[0], 0)).toBe(false); // so the next open rescans in the new order
+    expect(chapterFromLocal(s.library[0], (f) => f).pages[0].panels).toEqual([]);
+  });
+
+  it('ignores results found under the old direction (a scan still running when it changed)', () => {
+    let s = reduce(withPub(), { type: 'updatePublication', id: 'c1', patch: { direction: 'rtl' } });
+    const late = reduce(s, { type: 'setPanels', id: 'c1', version: PANEL_ALGO_VERSION, direction: 'ltr', pages: { p0001: [r(0), r(0.5)] } });
+    expect(late).toBe(s);
+    s = reduce(s, { type: 'setPanels', id: 'c1', version: PANEL_ALGO_VERSION, direction: 'rtl', pages: { p0001: [r(0.5), r(0)] } });
+    expect(s.library[0].pages[0].panels).toEqual([r(0.5), r(0)]);
   });
 });
 
 describe('imported comics in the reader', () => {
   const scanned = (pages: Record<string, ReturnType<typeof r>[]>) =>
-    reduce(withPub(), { type: 'setPanels', id: 'c1', version: PANEL_ALGO_VERSION, pages }).library[0];
+    reduce(withPub(), { type: 'setPanels', id: 'c1', version: PANEL_ALGO_VERSION, direction: 'ltr', pages }).library[0];
 
   it('maps detected panels onto reader pages with stable unique ids', () => {
     const ch = chapterFromLocal(scanned({ p0001: [r(0), r(0.5)], p0002: [] }), (f) => `file:///${f}`);

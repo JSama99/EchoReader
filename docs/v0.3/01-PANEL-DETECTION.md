@@ -74,3 +74,5 @@ Before skew correction the same set scored 48/80 at 0.7° and 15/80 at 1.2° (mo
 ## Versioning
 
 `PANEL_ALGO_VERSION` (in `detect.ts`) is stored with each comic's results. Changing the algorithm means bumping it: stored results from an older version are ignored and the comic is rescanned the next time it is opened. Late results from an older worker are dropped by the reducer.
+
+Panel order depends on reading direction, so changing a comic's direction (publication details) clears its found panels and the next open rescans in the new order. Results carry the direction they were found under, so a scan that was still running when the direction changed cannot save the old order.
