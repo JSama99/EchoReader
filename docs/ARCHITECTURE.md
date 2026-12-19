@@ -1,4 +1,4 @@
-# EchoReader architecture (v0.2)
+# EchoReader architecture (v0.3)
 
 EchoReader is one TypeScript codebase (Expo SDK 58, React Native 0.88, Expo Router) for iOS, Android and web. Every rule that matters lives in **pure, tested domain modules**. Screens render state and dispatch actions; services do device I/O.
 
@@ -20,12 +20,15 @@ src/
     reader-nav.ts    keyboard map, progress-bar seeking
     up-next.ts       what to offer after a chapter (read / unlock / soon)
     a11y.ts          screen-reader labels from publisher alt text
+    panels/          automatic panel detection for imported comics: PNG→luma
+                     decoder, skew correction, XY-cut detector (v0.3)
     spoilers.ts, fragments.ts, position.ts, reading-mode.ts, fit.ts,
     analytics.ts, achievements.ts
   content/           runtime catalog built from signed manifests, plus lore
   state/             ReaderState v2 reducer, persistence, derived hooks
-  services/          device I/O: importer, page store, PDF, commerce,
-                     identity, analytics, POW hashing, config
+  services/          device I/O: importer, page store, PDF, panel scan
+                     (expo-image-manipulator), commerce, identity,
+                     analytics, POW hashing, config
   reader/            Sigil / Scroll / Pages readers, zoom, sheets,
                      chapter-end card, progress scrubber; Scroll and Pages
                      expose a ReaderNav handle (turn / goTo) to the screen
@@ -53,7 +56,7 @@ The readers take a `Chapter` (pages with pixel sizes and an optional `src`) plus
 | `fragments` | Memory Fragment discovery runs |
 | `verification` | POW seal and integrity check |
 
-Imported comics declare only `standard`, so they never show Flame Sigil features and need no metadata. Pages with no panels step page by page; Sigil View frames the whole page.
+Imported comics declare only `standard`, so they never show Flame Sigil features and need no metadata. Once background detection (`docs/v0.3/01-PANEL-DETECTION.md`) finds panels, `capabilitiesForLocal()` adds `sigil` for that comic, and only while the reader's "Detect panels" setting is on. Pages with no panels step page by page; Sigil View frames the whole page.
 
 ## Commerce: three separate questions
 

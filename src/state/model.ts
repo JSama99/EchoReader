@@ -2,9 +2,10 @@ import { applyTransaction } from '@/domain/commerce/ledger';
 import { emptyLedger, type CommerceLedger, type Edition, type PurchaseTransaction } from '@/domain/commerce/types';
 import type { FitMode } from '@/domain/fit';
 import type { Bookmark, Collection, HistoryEntry, LocalPublication } from '@/domain/library';
+import { PANEL_ALGO_VERSION } from '@/domain/panels/detect';
 import { maxPosition, START } from '@/domain/position';
 import { award, DEFAULT_RULES, dayKey, emptyRewards, redeem, type RedeemableItem, type RewardLedger } from '@/domain/rewards';
-import type { Position, ReadingMode } from '@/domain/types';
+import type { NormRect, Position, ReadingMode } from '@/domain/types';
 
 /**
  * Reader state: everything persisted on device. A pure reducer, so every rule
@@ -40,6 +41,8 @@ export type ReaderState = {
   motion: MotionPref;
   readerTheme: ReaderTheme;
   fit: FitMode;
+  /** Find panels in imported comics so Sigil View works on them. Detection runs on device. */
+  autoPanels: boolean;
 
   // Library
   library: LocalPublication[];
@@ -77,6 +80,7 @@ export const initialState: ReaderState = {
   motion: 'system',
   readerTheme: 'dark',
   fit: 'page',
+  autoPanels: true,
   library: [],
   collections: [],
   bookmarks: [],
@@ -92,7 +96,7 @@ const HISTORY_MAX = 200;
 const DAYS_MAX = 400;
 
 export type SettingsPatch = Partial<
-  Pick<ReaderState, 'echoEnabled' | 'transition' | 'motion' | 'readerTheme' | 'fit' | 'globalMode' | 'analyticsConsent'>
+  Pick<ReaderState, 'echoEnabled' | 'transition' | 'motion' | 'readerTheme' | 'fit' | 'autoPanels' | 'globalMode' | 'analyticsConsent'>
 >;
 
 export type Action =
@@ -112,6 +116,8 @@ export type Action =
   | { type: 'removeBookmark'; id: string }
   | { type: 'addPublication'; publication: LocalPublication }
   | { type: 'updatePublication'; id: string; patch: Partial<Pick<LocalPublication, 'title' | 'author' | 'seriesName' | 'number' | 'direction' | 'coverPage'>> }
+  | { type: 'setPanels'; id: string; version: number; pages: Record<string, NormRect[]> }
+  | { type: 'rescanPanels'; id: string }
   | { type: 'removePublication'; id: string }
   | { type: 'createCollection'; id: string; name: string; now: number }
   | { type: 'renameCollection'; id: string; name: string }
@@ -199,6 +205,33 @@ export function reduce(state: ReaderState, action: Action): ReaderState {
       return { ...state, library: [action.publication, ...state.library] };
     case 'updatePublication':
       return { ...state, library: state.library.map((p) => (p.id === action.id ? { ...p, ...action.patch } : p)) };
+    case 'setPanels': {
+      const pub = state.library.find((p) => p.id === action.id);
+      // Results from an older algorithm than the current one are stale: drop them.
+      if (!pub || action.version !== PANEL_ALGO_VERSION) return state;
+      const fresh = pub.panelsV === action.version;
+      return {
+        ...state,
+        library: state.library.map((p) =>
+          p.id !== action.id
+            ? p
+            : {
+                ...p,
+                panelsV: action.version,
+                pages: p.pages.map((pg) => {
+                  const found = action.pages[pg.id];
+                  if (found) return { ...pg, panels: found };
+                  return fresh ? pg : { ...pg, panels: undefined };
+                }),
+              },
+        ),
+      };
+    }
+    case 'rescanPanels':
+      return {
+        ...state,
+        library: state.library.map((p) => (p.id === action.id ? { ...p, panelsV: undefined, pages: p.pages.map((pg) => ({ ...pg, panels: undefined })) } : p)),
+      };
     case 'removePublication': {
       const key = `local:${action.id}`;
       const { [key]: _f, ...furthest } = state.furthest;
