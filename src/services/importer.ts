@@ -1,6 +1,6 @@
 import * as Crypto from 'expo-crypto';
 import * as DocumentPicker from 'expo-document-picker';
-import { File } from 'expo-file-system';
+import { File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 
 import { DEFAULT_LIMITS, IMPORT_ERROR_TEXT, ImportError, type ImportErrorCode } from '@/domain/import/limits';
@@ -62,7 +62,7 @@ function cleanupPicked(assets: Asset[]) {
 const PDF_MAX_WIDTH = 2048;
 const PDF_MAX_PIXELS = 8_000_000;
 
-async function importPdf(id: string, asset: Asset, now: number, onProgress?: Progress): Promise<ImportOutcome> {
+async function importPdf(id: string, asset: { uri: string; name: string; size?: number }, now: number, onProgress?: Progress): Promise<ImportOutcome> {
   if (!EchoPdf) throw new ImportError('pdf-unavailable', 'Native PDF renderer not present');
   const size = asset.size ?? 0;
   if (size > DEFAULT_LIMITS.maxFileBytes) throw new ImportError('too-large', `${size} bytes`);
@@ -113,6 +113,44 @@ export async function importAssets(assets: Asset[], onProgress?: Progress): Prom
     return { status: 'failed', code, message: IMPORT_ERROR_TEXT[code] };
   } finally {
     cleanupPicked(assets);
+  }
+}
+
+/**
+ * Import a comic that was downloaded from a server (bytes already in memory).
+ * CBZ and PDF are supported; RAR and EPUB give a plain explanation. Same
+ * pipeline, limits and cleanup as a file from the picker.
+ */
+export async function importDownloaded(file: { name: string; bytes: Uint8Array }, onProgress?: Progress): Promise<ImportResult> {
+  const id = Crypto.randomUUID();
+  const sink = sinkFor(id);
+  const now = Date.now();
+  let temp: File | undefined;
+  try {
+    const kind = classify([{ name: file.name, head: file.bytes.subarray(0, 16) }]);
+    let outcome: ImportOutcome;
+    if (kind === 'rar') throw new ImportError('cbr-unsupported', 'RAR archive');
+    else if (kind === 'cbz') {
+      outcome = await importCbz({ id, file: { name: file.name, size: file.bytes.length, read: async () => file.bytes }, now, limits: DEFAULT_LIMITS, sink, onProgress });
+    } else if (kind === 'pdf') {
+      if (isWeb) throw new ImportError('pdf-unavailable', 'PDF import needs the app');
+      temp = new File(Paths.cache, `download-${id}.pdf`);
+      temp.create({ overwrite: true });
+      await temp.write(file.bytes);
+      outcome = await importPdf(id, { uri: temp.uri, name: file.name, size: file.bytes.length }, now, onProgress);
+    } else throw new ImportError('unsupported', 'Not a CBZ or PDF');
+    return { status: 'imported', outcome };
+  } catch (e) {
+    sink.abort();
+    await deletePublicationFiles(id).catch(() => {});
+    const code: ImportErrorCode = e instanceof ImportError ? e.code : 'corrupt';
+    return { status: 'failed', code, message: IMPORT_ERROR_TEXT[code] };
+  } finally {
+    try {
+      if (temp?.exists) temp.delete();
+    } catch {
+      // cache is cleaned by the OS
+    }
   }
 }
 

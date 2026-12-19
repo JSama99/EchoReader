@@ -1,3 +1,4 @@
+import { isServerRecord, type ServerRecord } from '@/domain/opds/servers';
 import { applyTransaction } from '@/domain/commerce/ledger';
 import { emptyLedger, type CommerceLedger, type Edition, type PurchaseTransaction } from '@/domain/commerce/types';
 import type { FitMode } from '@/domain/fit';
@@ -56,6 +57,11 @@ export type ReaderState = {
   commerce: CommerceLedger;
   achievements: { id: string; at: string }[];
 
+  // Connected servers (Komga / Kavita / OPDS). Addresses and passwords live in secure storage, not here.
+  servers: ServerRecord[];
+  /** `serverId|entryId` → library publication id, so a book is never imported twice. */
+  serverImports: Record<string, string>;
+
   // Privacy
   analyticsConsent: boolean;
 };
@@ -89,6 +95,8 @@ export const initialState: ReaderState = {
   rewards: { events: [WELCOME], redemptions: [] },
   commerce: emptyLedger,
   achievements: [],
+  servers: [],
+  serverImports: {},
   analyticsConsent: false,
 };
 
@@ -119,6 +127,10 @@ export type Action =
   | { type: 'setPanels'; id: string; version: number; direction: ReadingDirection; pages: Record<string, NormRect[]> }
   | { type: 'rescanPanels'; id: string }
   | { type: 'removePublication'; id: string }
+  | { type: 'addServer'; server: ServerRecord }
+  | { type: 'renameServer'; id: string; name: string }
+  | { type: 'removeServer'; id: string }
+  | { type: 'recordServerImport'; serverId: string; entryId: string; publicationId: string }
   | { type: 'createCollection'; id: string; name: string; now: number }
   | { type: 'renameCollection'; id: string; name: string }
   | { type: 'deleteCollection'; id: string }
@@ -240,6 +252,21 @@ export function reduce(state: ReaderState, action: Action): ReaderState {
     }
     case 'rescanPanels':
       return { ...state, library: state.library.map((p) => (p.id === action.id ? clearPanels(p) : p)) };
+    case 'addServer':
+      return state.servers.some((x) => x.id === action.server.id) ? state : { ...state, servers: [...state.servers, action.server].slice(0, 20) };
+    case 'renameServer': {
+      const name = action.name.trim().slice(0, 60);
+      return name ? { ...state, servers: state.servers.map((x) => (x.id === action.id ? { ...x, name } : x)) } : state;
+    }
+    case 'removeServer':
+      // Imported comics stay in the library (they are the reader's files now); only the mapping goes.
+      return {
+        ...state,
+        servers: state.servers.filter((x) => x.id !== action.id),
+        serverImports: Object.fromEntries(Object.entries(state.serverImports).filter(([k]) => !k.startsWith(`${action.id}|`))),
+      };
+    case 'recordServerImport':
+      return { ...state, serverImports: { ...state.serverImports, [`${action.serverId}|${action.entryId}`]: action.publicationId } };
     case 'removePublication': {
       const key = `local:${action.id}`;
       const { [key]: _f, ...furthest } = state.furthest;
@@ -248,6 +275,7 @@ export function reduce(state: ReaderState, action: Action): ReaderState {
       return {
         ...state,
         library: state.library.filter((p) => p.id !== action.id),
+        serverImports: Object.fromEntries(Object.entries(state.serverImports).filter(([, pub]) => pub !== action.id)),
         furthest,
         current,
         currentAt,
@@ -370,6 +398,8 @@ export function migrate(raw: unknown): ReaderState {
   return {
     ...initialState,
     ...s,
+    servers: Array.isArray(s.servers) ? s.servers.filter(isServerRecord) : [],
+    serverImports: s.serverImports && typeof s.serverImports === 'object' && !Array.isArray(s.serverImports) ? s.serverImports : {},
     rewards: s.rewards && Array.isArray(s.rewards.events) ? s.rewards : emptyRewards,
     commerce: s.commerce && Array.isArray(s.commerce.transactions) ? s.commerce : emptyLedger,
     version: 2,

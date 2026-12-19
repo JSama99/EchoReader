@@ -85,6 +85,7 @@ export default function Library() {
 
       <View style={{ paddingHorizontal: 24, gap: 10 }}>
         <Button label={importing ? (importing.total ? `Importing… ${importing.done}/${importing.total}` : 'Importing…') : 'Import comics'} disabled={!!importing} onPress={runImport} />
+        <Button kind="ghost" label="Connect a server" onPress={() => router.push('/servers')} accessibilityHint="Read from your own Komga, Kavita or OPDS catalog" />
         <T v="caption" style={{ fontSize: 12 }}>
           PDF, CBZ, JPEG, PNG or WebP. Select several images to make one comic. Files stay on this device.
         </T>
